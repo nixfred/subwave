@@ -93,7 +93,7 @@ router.get('/backup/export', requireAdmin, async (req, res) => {
       'Content-Disposition',
       `attachment; filename="subwave-backup-${stamp}.zip"`,
     );
-    res.send(zip.toBuffer());
+    res.send(await zip.toBufferPromise());
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

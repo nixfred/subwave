@@ -5,15 +5,17 @@
 // Navidrome section not hijacking a router-mode station.
 
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { createTempDir } from './test-utils/temp-dir.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 import { ROUTER_ROOT, startRouterProcess } from './test-utils/router-process.js';
 
-const stateRoot = mkdtempSync(path.join(tmpdir(), 'subwave-music-source-route-'));
+// Keep state until createTempDir cleans up at process exit. Pending writes can outlive after().
+const stateRoot = createTempDir(path.join(tmpdir(), 'subwave-music-source-route-'));
 const routerDir = path.join(stateRoot, 'router');
 const routerProc = await startRouterProcess(routerDir);
 
@@ -75,7 +77,6 @@ after(() => {
   fakeJellyfin.close();
   routerProc.stop();
   tagger.running = false;
-  rmSync(stateRoot, { recursive: true, force: true });
 });
 
 async function call(method: string, route: string, body?: unknown): Promise<{ status: number; body: any }> {

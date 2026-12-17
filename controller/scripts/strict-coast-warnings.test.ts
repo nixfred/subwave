@@ -15,8 +15,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
-import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { createTempDir } from './test-utils/temp-dir.js';
 
+// Keep state until createTempDir cleans up at process exit. Pending writes can outlive after().
 const root = createTempDir(join(tmpdir(), 'subwave-strict-coast-'));
 process.env.STATE_DIR = root;
 process.env.NAVIDROME_URL = 'http://strict-coast.invalid';
@@ -63,7 +64,6 @@ after(async () => {
   globalThis.fetch = realFetch;
   library.shutdown();
   await new Promise<void>(resolve => mixer.close(() => resolve()));
-  await removeTempDir(root);
 });
 
 await settings.load();

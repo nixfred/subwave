@@ -262,6 +262,7 @@ export const DEFAULTS = {
   // Optional programme-opening line folded into the first hourly check after a
   // scheduled show change. Off preserves the established terse time check.
   djBehaviour: {
+    protectedIntroAlbums: [] as string[],
     showWelcome: false,
     // The optional final-quarter-hour programme preview is independent of the
     // presenter handoff. Keep the established preview on for existing stations;

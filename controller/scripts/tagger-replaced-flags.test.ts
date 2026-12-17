@@ -4,7 +4,7 @@
 // explicit true, and a run with neither body field stays as it was. The walk's
 // side of the flags is in replaced-file-walk.test.ts.
 // Run: npm test -- tagger-replaced-flags
-import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { createTempDir } from './test-utils/temp-dir.js';
 import assert from 'node:assert/strict';
 import cp from 'node:child_process';
 import type { Server } from 'node:http';
@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { after, before } from 'node:test';
 
+// Keep state until createTempDir cleans up at process exit. Pending writes can outlive after().
 const STATE = createTempDir(join(tmpdir(), 'subwave-tagger-replaced-'));
 process.env.STATE_DIR = STATE;
 delete process.env.ADMIN_USER;
@@ -53,7 +54,6 @@ before(async () => {
 });
 after(async () => {
   await new Promise((r) => server.close(r));
-  await removeTempDir(STATE);
 });
 
 // One run through the route: the flags it spawned with, past the script path.

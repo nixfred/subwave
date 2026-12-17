@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { pollAsyncWhileVisible } from '@/lib/poll';
 import { MAX_LEAD_SECONDS, splitAudibleTurns } from '@/lib/sessionFeed';
-import { useStationClient } from '@/lib/stationClient';
+import { useStationClient, type StationClient } from '@/lib/stationClient';
 import type {
   ActiveShow,
   DjState,
@@ -58,6 +58,53 @@ export interface StationFeedOptions {
 const EMPTY_STATE: StationState = { upcoming: [], history: [] };
 const EMPTY_SESSION: SessionPayload = { session: null, messages: [] };
 const OFFLINE_CONFIRM_POLLS = 4;
+
+// Bound the individual fetches before the outer poll's 15s cancellation.
+// A bad endpoint must not erase the healthy feeds or block the next poll.
+export async function readStationFeed(
+  client: Pick<StationClient, 'nowPlaying' | 'state' | 'session'>,
+  parent: AbortSignal,
+) {
+  const round = new AbortController();
+  const abort = () => round.abort();
+  if (parent.aborted) abort();
+  parent.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, 4500);
+  try {
+    const { signal } = round;
+    const [np, state, session] = await Promise.all([
+      client.nowPlaying({ signal }).catch(() => null),
+      client.state({ signal }).catch(() => null),
+      client.session({ signal }).catch(() => null),
+    ]);
+    return {
+      npRes: np && (np.nowPlaying === null || (np.nowPlaying && typeof np.nowPlaying === 'object'
+        && !Array.isArray(np.nowPlaying))) ? np : null,
+      stRes: state && Array.isArray(state.upcoming) && Array.isArray(state.history) ? state : null,
+      seRes: session && Array.isArray(session.messages) ? session : null,
+    };
+  } finally {
+    clearTimeout(timer);
+    parent.removeEventListener('abort', abort);
+  }
+}
+
+export function trackClock(np: NowPlayingTrack | null, state: StationState | null, now: number) {
+  if (!np) return { trackKey: null, serverStart: NaN };
+  const marker = typeof np.timestamp === 'number' ? np.timestamp * 1000 : NaN;
+  const hasMarker = marker > 0 && marker <= now;
+  const cur = state?.current;
+  const matches = np.subsonic_id && cur?.subsonic_id
+    ? np.subsonic_id === cur.subsonic_id
+    : np.title && np.title === cur?.title && (!np.artist || !cur.artist || np.artist === cur.artist);
+  const queueStart = matches && cur?.startedAt ? Date.parse(cur.startedAt) : NaN;
+  // Polls can straddle a seam, even on consecutive plays of the same song.
+  const samePlay = queueStart > 0 && queueStart <= now && (!hasMarker || Math.abs(queueStart - marker) <= 2500);
+  const serverStart = samePlay ? queueStart : hasMarker ? marker : NaN;
+  const recording = np.subsonic_id || [np.title, np.artist];
+  const trackKey = JSON.stringify([recording, hasMarker ? marker : null]);
+  return { trackKey, serverStart };
+}
 
 // Returning `prev` skips the re-render, so a quiet poll tick costs nothing.
 // Server JSON keeps stable key order, so the stringify compare is reliable.
@@ -145,13 +192,9 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
       applySession();
     }
     const tick = async (signal: AbortSignal) => {
-      try {
-        const [npRes, stRes, seRes] = await Promise.all([
-          client.nowPlaying({ signal }),
-          client.state({ signal }),
-          client.session({ signal }),
-        ]);
-        if (signal.aborted) return;
+      const { npRes, stRes, seRes } = await readStationFeed(client, signal);
+      if (signal.aborted) return;
+      if (npRes) {
         const np = npRes.nowPlaying;
         // Clamped to 0–60s: a bad value parks the clock in the far future or
         // winds it back past the track start.
@@ -162,17 +205,7 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
           leadMsRef.current = Math.max(0, bufferMsRef.current - trimMsRef.current);
           setLeadMs(leadMsRef.current);
         }
-        const trackKey = np ? `${np.title}\u0000${np.artist}` : null;
-        // Prefer the queue's start time over "first seen by this client": a tab
-        // hidden at the transition would stamp Date.now() mid-track. Guarded to
-        // the matching track and to plausible values; a server clock skewed into
-        // the future falls back to first-seen.
-        const cur = (stRes as StationState & { current?: { title?: string; startedAt?: string } }).current;
-        let serverStart = NaN;
-        if (np?.title && cur && cur.title === np.title && cur.startedAt) {
-          const t = Date.parse(cur.startedAt);
-          if (Number.isFinite(t) && t <= Date.now()) serverStart = t;
-        }
+        const { trackKey, serverStart } = trackClock(np, stRes, Date.now());
         // Shift into listener-time: serverStart is the live edge, and the audio
         // reaches this listener leadMs later (issue #1114).
         const leadMs = leadMsRef.current;
@@ -199,6 +232,9 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
             promoteTimerRef.current = setTimeout(commit, wait);
           }
         } else {
+          // A later poll can retract a pending switch before its audio arrives.
+          if (promoteTimerRef.current) clearTimeout(promoteTimerRef.current);
+          promoteTimerRef.current = null;
           if (Number.isFinite(serverStart)) {
             // Same track: converge on the server stamp without re-render noise
             // inside ±2.5s.
@@ -231,12 +267,12 @@ export function useStationFeed({ leadTrimMs = 0 }: StationFeedOptions = {}): Sta
         if (typeof npRes.llmTokens === 'number') setIfChanged<number | null>(setLlmTokens, npRes.llmTokens);
         if (typeof npRes.timezone === 'string' && npRes.timezone) setTimezone(npRes.timezone);
         if (npRes.locale === 'en-US' || npRes.locale === 'en-GB') setLocale(npRes.locale);
-        setIfChanged(setState, feedState(stRes));
-        if (seRes && Array.isArray(seRes.messages)) {
-          rawSessionRef.current = seRes;
-          applySession();
-        }
-      } catch {}
+      }
+      if (stRes) setIfChanged(setState, feedState(stRes));
+      if (seRes) {
+        rawSessionRef.current = seRes;
+        applySession();
+      }
     };
     const stopPolling = pollAsyncWhileVisible(tick, 5000);
     return () => {

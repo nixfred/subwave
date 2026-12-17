@@ -64,7 +64,7 @@ test('folder timing is optional and tied to the indexed recording', async () => 
     const plugin = await import(resolve(here, '../../docs/examples/sources/folder/index.mjs'));
     const rel = 'Sigur Rós/Takk.../01 Takk.wav';
     const st = statSync(join(music, rel));
-    const timing = { size: st.size, mtimeMs: Math.trunc(st.mtimeMs), seconds: 1 };
+    const timing = { size: st.size, mtimeMs: Math.trunc(st.mtimeMs), seconds: 1, explicitStatus: 'explicit' };
     for (const [row, expected] of [
       [timing, 1], [{ ...timing, size: 1 }, undefined], [{ ...timing, mtimeMs: 0 }, undefined],
       [{ ...timing, seconds: -1 }, undefined], [null, undefined],
@@ -75,6 +75,7 @@ test('folder timing is optional and tied to the indexed recording', async () => 
       const track = tracks.find((song: { title: string }) => song.title === 'Takk');
       assert.ok(track);
       assert.equal(track.duration, expected);
+      assert.equal(track.explicitStatus, expected ? 'explicit' : undefined);
     }
   } finally {
     rmSync(music, { recursive: true, force: true });

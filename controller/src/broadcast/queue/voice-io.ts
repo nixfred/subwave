@@ -1,9 +1,10 @@
 // Serialize handoff writes per file until Liquidsoap consumes them. airVoice also serializes
 // playback across voice channels and waits for active jingles. #140, #310, #997.
 
-import { existsSync, readFileSync, openSync, readSync, closeSync, statSync } from 'node:fs';
+import { constants, existsSync, readFileSync, openSync, readSync, closeSync, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { basename } from 'node:path';
 import { isUtf8 } from 'node:buffer';
 import { config } from '../../config.js';
 import { writeFileAtomicSync } from '../../util/atomic-file.js';
@@ -25,7 +26,20 @@ async function waitForConsumed(path: string, maxWaitMs: number) {
     }
     await sleep(100);
   }
-  // Timed out — file still on disk. Caller proceeds anyway.
+  // Recheck at publication. A timeout alone does not mean a lost handoff.
+}
+
+// Fingerprint the pending item without ever logging credentials, a file path
+// or spoken text. A late reader may still consume it before publication.
+function pendingItem(path: string): string | null {
+  try {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+    try {
+      const buf = Buffer.alloc(4096);
+      const length = readSync(fd, buf, 0, buf.length, 0);
+      return createHash('sha256').update(buf.subarray(0, length)).digest('hex').slice(0, 12);
+    } finally { closeSync(fd); }
+  } catch { return null; }
 }
 
 export async function writeHandoff(path: string, contents: string | (() => string), { maxWaitMs = 1500, beforeWrite = () => true, onWritten }: { maxWaitMs?: number; beforeWrite?: () => boolean; onWritten?: () => void } = {}) {
@@ -43,8 +57,13 @@ export async function writeHandoff(path: string, contents: string | (() => strin
       // DELETE, then check non-empty, so a poll landing mid-write would drop
       // this handoff silently. rename(2) is atomic on the same volume.
       if (!beforeWrite()) return false;
-      writeFileAtomicSync(path, typeof contents === 'function' ? contents() : contents);
+      const data = typeof contents === 'function' ? contents() : contents;
+      const pending = existsSync(path) ? pendingItem(path) : null;
+      writeFileAtomicSync(path, data);
       onWritten?.();
+      if (pending) {
+        console.warn(`[handoff] ${basename(path)} still pending after ${maxWaitMs}ms at replacement (item ${pending}). Check mixer consumption.`);
+      }
       return true;
     });
   // Hold the slot until liquidsoap consumes THIS write too, so the next

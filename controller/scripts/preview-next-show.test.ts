@@ -46,6 +46,20 @@ test('preview preference survives cold loads in both directions and defaults on 
   assert.equal(settings.get().djBehaviour.previewNextShow, false);
 });
 
+test('recorded openings are opt-in, album-specific and survive a cold load', async () => {
+  const { protectedOpening } = await import('../src/broadcast/voice-policy.js');
+  assert.equal(protectedOpening('Hosted'), false);
+  await settings.update({ djBehaviour: { protectedIntroAlbums: [' Hosted '] } });
+  setCache(null);
+  await settings.load();
+  assert.equal(protectedOpening('HOSTED'), true);
+  assert.equal(protectedOpening('Hosted II'), false);
+  assert.equal(protectedOpening(null), false);
+  await assert.rejects(settings.update({ djBehaviour: { protectedIntroAlbums: [''] } }));
+  await settings.update({ djBehaviour: { protectedIntroAlbums: [] } });
+  assert.equal(protectedOpening('Hosted'), false);
+});
+
 test('preview toggles actual prompt facts while the presenter handoff stays eligible', async () => {
   const template = settings.get().personas[0];
   const outgoing = { ...template, id: 'p_outgoing', name: 'Outgoing' };

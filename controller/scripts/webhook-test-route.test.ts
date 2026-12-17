@@ -101,6 +101,19 @@ test('an unknown hook is still a 404', async () => {
   assert.equal(r.status, 404);
 });
 
+test('delivery warnings identify only the saved hook and safe failure reason', async t => {
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args.join(' ')));
+  await fire('denied');
+  await fire('dead');
+  const lines = warnings.filter(line => line.startsWith('[webhook]'));
+  assert.deepEqual(lines, [
+    '[webhook] denied failed (HTTP 401)',
+    '[webhook] dead failed (could not connect (ECONNREFUSED))',
+  ]);
+  assert.ok(!warnings.join(' ').includes(SECRET));
+});
+
 test('delivery reasons never carry the error message', () => {
   const urlError = new TypeError(`Failed to parse URL from http://x/?key=${SECRET}`);
   assert.equal(deliveryErrorReason(urlError), 'request failed');

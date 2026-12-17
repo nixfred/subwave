@@ -6,7 +6,40 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { StationState } from '@/lib/types';
-import { feedState } from './useStationFeed';
+import { feedState, readStationFeed, trackClock } from './useStationFeed';
+
+test('a failed feed leaves independent responses available and invalid data out', async () => {
+  const signal = new AbortController().signal;
+  const now = { nowPlaying: { title: 'Still playing' }, context: null };
+  const state = { upcoming: [], history: [] };
+  const fail = async () => { throw new SyntaxError('truncated JSON'); };
+  assert.deepEqual(await readStationFeed({
+    nowPlaying: async () => now, state: async () => state, session: fail,
+  }, signal), { npRes: now, stRes: state, seRes: null });
+  const session = { session: null, messages: [] };
+  assert.deepEqual(await readStationFeed({
+    nowPlaying: fail, state: async () => ({} as StationState), session: async () => session,
+  }, signal), { npRes: null, stRes: null, seRes: session });
+  const silent = await readStationFeed({
+    nowPlaying: async () => ({ nowPlaying: null, context: null }), state: fail, session: fail,
+  }, signal);
+  assert.equal(silent.npRes?.nowPlaying, null, 'explicit silence differs from a missing response');
+});
+
+test('same titles and repeat spins retain distinct mixer clocks across partial polls', () => {
+  const np = { title: 'Same', artist: 'A', subsonic_id: 'one', timestamp: 100 };
+  const state = { current: { ...np, startedAt: new Date(100_500).toISOString() }, history: [], upcoming: [] };
+  const clock = trackClock(np, state, 400_000);
+  assert.equal(clock.serverStart, 100_500);
+  assert.equal(trackClock(np, null, 400_000).trackKey, clock.trackKey);
+  const other = trackClock({ ...np, subsonic_id: 'two' }, state, 400_000);
+  assert.notEqual(other.trackKey, clock.trackKey);
+  assert.equal(other.serverStart, 100_000);
+  const replay = trackClock({ ...np, timestamp: 350 }, state, 400_000);
+  assert.notEqual(replay.trackKey, clock.trackKey);
+  assert.equal(replay.serverStart, 350_000);
+  assert.ok(Number.isNaN(trackClock(np, null, 99_000).serverStart));
+});
 
 const poll = (startedMsAgo: number, endedMsAgo: number | null): StationState => ({
   current: { title: 'Song', startedAt: '2026-10-29T10:00:00.000Z' },

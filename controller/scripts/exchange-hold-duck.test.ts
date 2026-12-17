@@ -102,6 +102,23 @@ test('the option is off on an upgrade', () => {
   assert.equal(settings.get().djBehaviour.holdDuckBetweenSpeakers, false);
 });
 
+test('a recorded introduction holds the pending exchange until the next free opening', async () => {
+  const calls = await stubDelivery(true);
+  await settings.update({ djBehaviour: { protectedIntroAlbums: ['Recorded'] } });
+  try {
+    await withTalkAir('next-track', () => queue.announceExchange(exchange));
+    const pending = queue._pendingVoice;
+    assert.ok(pending);
+    await queue.airPendingVoice({ title: 'Coast track', album: 'Recorded' });
+    assert.equal(queue._pendingVoice, pending);
+    assert.deepEqual(calls, { batch: 0, perLine: 0 });
+    await queue.airPendingVoice({ title: 'Another track', album: 'Instrumental' });
+    assert.deepEqual(calls, { batch: 1, perLine: 0 });
+  } finally {
+    await settings.update({ djBehaviour: { protectedIntroAlbums: [] } });
+  }
+});
+
 test('off hands the exchange over one line at a time', async () => {
   const { aired, calls } = await deliver(false);
   assert.equal(aired, true);

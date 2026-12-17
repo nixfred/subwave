@@ -10,10 +10,11 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test, type TestContext } from 'node:test';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { createTempDir } from './test-utils/temp-dir.js';
 import { weekFor as fullScheduleWeek } from './test-utils/fixtures.js';
 import { listen } from './test-utils/http.js';
 
+// Keep state until createTempDir cleans up at process exit. Pending writes can outlive after().
 const root = createTempDir(join(tmpdir(), 'subwave-stand-in-programme-'));
 process.env.STATE_DIR = root;
 // requireAdmin is a no-op with these unset, so the dj router mounts bare.
@@ -100,8 +101,6 @@ after(async () => {
   seams._airVoice = realAirVoice;
   queue.senderBusy = false;
   await http.close();
-  await new Promise(resolve => setTimeout(resolve, 1_100));
-  await removeTempDir(root);
 });
 
 test('a refused manual intro leaves the beat for the show to open with', async t => {

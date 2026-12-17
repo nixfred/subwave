@@ -104,13 +104,18 @@ export interface StationClient {
 export function createStationClient(origin: StationOrigin): StationClient {
   const api = origin.apiUrl;
   const json = <T>(res: Response): Promise<T> => res.json() as Promise<T>;
+  const feed = async <T>(path: string, signal?: AbortSignal): Promise<T> => {
+    const response = await fetch(`${api}/${path}`, { signal });
+    if (!response.ok) throw new Error(`Station feed returned HTTP ${response.status}`);
+    return json<T>(response);
+  };
   return {
     origin,
     resolve: path => (path ? `${api}${path}` : ''),
     coverUrl: subsonicId => `${api}/cover/${encodeURIComponent(subsonicId)}`,
-    nowPlaying: init => fetch(`${api}/now-playing`, { signal: init?.signal }).then(r => json<NowPlayingResponse>(r)),
-    state: init => fetch(`${api}/state`, { signal: init?.signal }).then(r => json<StationState>(r)),
-    session: init => fetch(`${api}/session`, { signal: init?.signal }).then(r => json<SessionPayload>(r)),
+    nowPlaying: init => feed<NowPlayingResponse>('now-playing', init?.signal),
+    state: init => feed<StationState>('state', init?.signal),
+    session: init => feed<SessionPayload>('session', init?.signal),
     health: init => fetch(`${api}/health`, { cache: 'no-store', signal: init?.signal }),
     schedule: async () => {
       const r = await fetch(`${api}/schedule`);

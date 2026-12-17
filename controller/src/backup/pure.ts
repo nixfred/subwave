@@ -129,7 +129,9 @@ export const FREE_SPACE_HEADROOM_BYTES = 64_000_000;
  * is the fail-open: an unmeasurable filesystem still gets the write attempted.
  */
 export function freeSpaceShortfall(freeBytes: number, needBytes: number): number | null {
-  if (!Number.isFinite(freeBytes) || freeBytes <= 0) return null;
+  // A measured volume with no available blocks is full. The statfs
+  // adapter reports unavailable measurements as NaN.
+  if (!Number.isFinite(freeBytes) || freeBytes < 0) return null;
   if (!Number.isFinite(needBytes) || needBytes < 0) return null;
   const need = needBytes + FREE_SPACE_HEADROOM_BYTES;
   return freeBytes < need ? need - freeBytes : null;

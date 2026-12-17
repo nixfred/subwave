@@ -57,7 +57,7 @@ import type { MixDropReason } from '../schemas/transitions.js';
 import { logEvent } from '../observability/events.js';
 import { recordPlaybackFailure } from '../observability/playback-failures.js';
 import { djCallsAllowed, presentListeners } from './listeners.js';
-import { trackLineVoiceAllowed } from './voice-policy.js';
+import { protectedOpening, trackLineVoiceAllowed } from './voice-policy.js';
 import { speakClockAllowed, stationIdDaypartDrifted, stationIdDaypartStamp } from './clock-policy.js';
 import { standInToken } from './stand-in-policy.js';
 import {
@@ -3350,6 +3350,18 @@ class Queue {
     // silent, so holding for it would trade one voice for none. Both checks are
     // synchronous, keeping the decision ahead of this function's first await.
     const incoming = this.upcoming[this.matchUpcomingIndex(np)] || null;
+    // Check the mixer marker as well as the queued item. Coast tracks have
+    // no queue entry and a delayed handoff release may have no marker argument.
+    const album = np?.album || incoming?.track.album || (!np ? this.current?.track.album : null);
+    if (protectedOpening(album)) {
+      if (p.kind === 'handoff') {
+        // A sign-off moved into the next programme would name the wrong host.
+        this.dropPendingVoice('the new recording has a protected opening');
+      } else {
+        this.log('scheduler', `Holding ${p.kind} for a recording without a protected opening`);
+      }
+      return;
+    }
     if (boundaryCarriesTrackVoice(incoming, this.current?.track || null, {
       voiceAllowed: trackLineVoiceAllowed(incoming),
       wavExists: path => existsSync(path),
@@ -3528,6 +3540,12 @@ class Queue {
     if (!trackLineVoiceAllowed(item)) return;
     if (!item || item.introAired) return;
     if (!item.introWav && !item.introScript) return;
+    if (!overBed && !item.introByOperator && protectedOpening(item.track.album)) {
+      item.introAired = true;
+      this.log('link-skip', 'The recording has a protected opening and no bed started');
+      this.persist();
+      return;
+    }
     const liveSessionKey = session.getSession()?.key ?? null;
     if (shouldDropCrossSessionLink(item, liveSessionKey)) {
       item.introAired = true;

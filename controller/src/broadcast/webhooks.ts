@@ -6,7 +6,7 @@
 
 import * as settings from '../settings.js';
 import { fetchWithTimeout } from '../util/fetch-timeout.js';
-import { WEBHOOK_EVENTS, type Webhook, type WebhookEvent } from '../schemas/webhook.js';
+import { WEBHOOK_EVENTS, WEBHOOK_ID_RE, type Webhook, type WebhookEvent } from '../schemas/webhook.js';
 export { WEBHOOK_EVENTS, type WebhookEvent };
 
 const TIMEOUT_MS = 5000;
@@ -20,6 +20,7 @@ export type DeliveryResult =
   | { ok: false; status?: number; error: string };
 
 async function postOne(hook: Webhook, body: string): Promise<DeliveryResult> {
+  const id = hook.id && WEBHOOK_ID_RE.test(hook.id) ? hook.id : 'unnamed';
   try {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -32,14 +33,18 @@ async function postOne(hook: Webhook, body: string): Promise<DeliveryResult> {
       body,
       timeoutMs: TIMEOUT_MS,
     });
+    // Delivery depends only on the status. Release the body even if the
+    // endpoint keeps writing data after sending its headers.
+    void r.body?.cancel().catch(() => {});
     if (!r.ok) {
-      console.warn(`[webhook] ${hook.url} → ${r.status}`);
+      console.warn(`[webhook] ${id} failed (HTTP ${r.status})`);
       return { ok: false, status: r.status, error: `endpoint answered HTTP ${r.status}` };
     }
     return { ok: true, status: r.status };
-  } catch (err: any) {
-    console.warn(`[webhook] ${hook.url} failed: ${err.message}`);
-    return { ok: false, error: deliveryErrorReason(err) };
+  } catch (err) {
+    const error = deliveryErrorReason(err);
+    console.warn(`[webhook] ${id} failed (${error})`);
+    return { ok: false, error };
   }
 }
 

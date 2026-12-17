@@ -6,16 +6,37 @@
 #   - /api/now-playing (controller metadata)
 #   - log scan for errors over the last 2 minutes
 # Or: --aircheck http://127.0.0.1:7700 for a listener-side check without Docker.
+# Or: --soak-report reads the last 24 hours of five-minute airchecks as journal JSON lines.
 #
 # Exits 0 if everything looks healthy, 1 otherwise.
 # Designed to be readable to a human at a glance, not a strict CI gate.
 
 set -u
 
+# Receive journalctl -o json output on stdin. Detect gaps as well as errors:
+# a crashed host cannot report its own failures. Partial days never pass.
+if [[ ${1:-} == --soak-report ]]; then
+  set -eo pipefail
+  jq -sc --argjson end "$(date +%s)" '
+    ($end - 86400) as $start |
+    [ .[] | {t:(.__REALTIME_TIMESTAMP | tonumber / 1000000), msg:.MESSAGE}
+      | select(.t >= $start and .t <= ($end + 1) and (.msg | type) == "string")
+    ] | sort_by(.t) as $log |
+    [$log[] | select(.msg | startswith("Decoded ")) | .t] as $samples |
+    [$log[] | select(.msg | startswith("Aircheck failed"))] as $failures |
+    ([$start] + $samples + [$end]) as $times |
+    ([range(1; $times | length) as $i | $times[$i] - $times[$i - 1]] | max | ceil) as $gap |
+    {hours:24, samples:($samples | length), failures:($failures | length),
+     longestGapSeconds:$gap, passed:(($failures | length) == 0 and $gap <= 360)}
+  ' | jq -e '., (if .passed then empty else "Incomplete day or failed aircheck" | halt_error(1) end)'
+  exit 0
+fi
+
 # Use the same station verdict as agents, then test decoded sound past the
 # initial Icecast burst. Opt in because the connection counts as a listener.
 if [[ ${1:-} == --aircheck ]]; then
   set -eo pipefail
+  trap 'if (( $? != 0 )); then echo "Aircheck failed" >&2; fi' EXIT
   edge=${2:-}
   [[ $edge =~ ^https?:// ]] || { echo 'Expected --aircheck http[s]://host[:port]' >&2; exit 2; }
   edge=${edge%/}

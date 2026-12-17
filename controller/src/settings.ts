@@ -116,6 +116,7 @@ import {
   STREAM_GEOIP_DB_PATH_MAX,
   STREAM_MAX_LISTENERS_BOUNDS,
   maxTrackSecondsValueSchema,
+  protectedIntroAlbumsSchema,
   isGeminiLibraryLanguage,
   normalizeGeminiLibraryLanguage,
   ttsVoiceLevellingSchema,
@@ -673,6 +674,8 @@ export async function load() {
         )
       : DEFAULTS.pauseTalkMinSeconds,
     djBehaviour: {
+      protectedIntroAlbums: protectedIntroAlbumsSchema.safeParse(stored.djBehaviour?.protectedIntroAlbums).data
+        ?? DEFAULTS.djBehaviour.protectedIntroAlbums,
       showWelcome: typeof stored.djBehaviour?.showWelcome === 'boolean'
         ? stored.djBehaviour.showWelcome
         : DEFAULTS.djBehaviour.showWelcome,
@@ -1811,6 +1814,7 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
   }
   if ('djBehaviour' in patch) {
     const behaviour = parseSettingsPatchKey<{
+      protectedIntroAlbums?: string[];
       showWelcome?: boolean;
       previewNextShow?: boolean;
       sameHostAcknowledgement?: boolean;
@@ -1825,6 +1829,9 @@ export async function prepareUpdate(patch, { themeIds }: { themeIds?: ReadonlySe
     );
     for (const key of ['showWelcome', 'previewNextShow', 'sameHostAcknowledgement', 'holdDuckBetweenSpeakers', 'extendedSleeveNotes'] as const) {
       if (behaviour[key] !== undefined) next.djBehaviour[key] = behaviour[key];
+    }
+    if (behaviour.protectedIntroAlbums !== undefined) {
+      next.djBehaviour.protectedIntroAlbums = behaviour.protectedIntroAlbums;
     }
     if (behaviour.releaseYearMentions !== undefined) {
       next.djBehaviour.releaseYearMentions = behaviour.releaseYearMentions as typeof next.djBehaviour.releaseYearMentions;

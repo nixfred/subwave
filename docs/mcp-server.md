@@ -278,6 +278,12 @@ checkout. Keep it owner-only. Pin `SUBWAVE_API_URL` to your trusted controller
 before supplying `SUBWAVE_ADMIN_USER` and `SUBWAVE_ADMIN_PASS` there. Omit
 credentials for listener access. Reconnect MCP after changing the file.
 
+Allow at least 130 seconds for tool calls when using a slow local model.
+The controller client waits up to 120 seconds for speech, segment and skill
+commands and 15 seconds for ordinary requests. If a reply is lost, inspect
+the session and booth log before repeating a command. The mixer can still
+receive the original clip after the client disconnects.
+
 In dev the controller is exposed directly on `:7701`. In prod only Caddy binds
 a host port, so the server must target `:7700/api` — the `handle_path` rule
 strips the `/api` prefix before the controller sees the route. With the variable

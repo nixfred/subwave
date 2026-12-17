@@ -5,6 +5,8 @@
 [mcp_servers.subwave]
 # Use the controller dependency and a separate, optional operator environment.
 command = "node"
+# Speech generation has a two-minute controller deadline.
+tool_timeout_sec = 130
 args = [
     "--env-file-if-exists=.env.mcp.local",
     "controller/node_modules/tsx/dist/cli.mjs",

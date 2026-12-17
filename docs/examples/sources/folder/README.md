@@ -18,8 +18,18 @@ Artist and album come from the folder names, track number and title from the fil
 For an already measured collection, an optional `.subwave-durations.json` at the music root makes lengths available before analysis. Key each recording by its slash-separated relative path. Use positive whole seconds, byte size and modification time truncated to Unix milliseconds. The plugin ignores stale rows, missing files and invalid indexes. The index must be a regular file up to 8 MiB. Refresh it after replacing audio.
 
 ```json
-{"Artist/Album/01 Song title.flac":{"seconds":214,"size":25442631,"mtimeMs":1700000000000}}
+{"Artist/Album/01 Song title.flac":{"seconds":214,"size":25442631,"mtimeMs":1700000000000,"explicitStatus":"explicit"}}
 ```
+
+The optional `explicitStatus` can be `explicit` or `clean`. Leave unknown
+ratings out. Like duration, the rating is ignored when the file changes.
+
+For recordings with a presenter already on the track, add the album names to
+`djBehaviour.protectedIntroAlbums` via the admin settings API. With
+`djTalkOnlyBetweenTracks` enabled, scheduled speech waits for an unprotected
+opening. A track introduction can still air over a confirmed bed. A handoff
+that would speak over a protected opening expires at the boundary. Manual
+operator actions remain available.
 
 ## Install
 

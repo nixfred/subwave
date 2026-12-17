@@ -69,6 +69,11 @@ A few things worth knowing before you turn it on:
   counted or considered — a zip you copied into `state/` by hand to restore
   past a proxy's upload cap (see [Recovery](#recovery-when-an-update-goes-wrong))
   is invisible to the sweep, as is a manual `subwave-backup-<date>.zip` export.
+- Backups check space for a consistent SQLite snapshot in the temporary
+  directory. Scheduled exports also check for 64 MB of destination headroom
+  before compression and verify the exact archive size plus headroom before
+  writing. A measured full disk blocks the write. If space cannot be measured,
+  the station still attempts the backup.
 - **The backups live in the directory they protect.** That is fine for a bad
   upgrade and useless for a dead disk. Copy them somewhere else on a schedule of
   your own; the point of this feature is that there is always something recent
@@ -197,6 +202,16 @@ stale metadata, an unavailable feed, insufficient audio or a mean below
 exits successfully without opening the stream. The probe needs a station
 that allows unauthenticated reads and counts as a listener while connected.
 Confirm repeated failures before acting on an unusually quiet passage.
+
+For an always-on station with a five-minute check, give the systemd service
+a dedicated `SyslogIdentifier`. Pipe its JSON journal to the daily report.
+It fails if any probe reported a failure or if more than six minutes passed
+without decoded audio, including at the beginning and end of the window.
+An intentionally idle station cannot pass this continuous playback check.
+
+```sh
+journalctl --user -t subwave-aircheck --since '24 hours ago' -o json | ./scripts/health-check.sh --soak-report
+```
 
 Then:
 

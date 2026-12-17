@@ -440,6 +440,19 @@ test('an off station does no work at all', async () => {
   assert.deepEqual(r.errors, []);
 });
 
+test('a full destination is refused early and space lost during compression is caught', async () => {
+  const { runScheduledBackup } = await import('../src/backup/scheduled.js');
+  await coldLoad({ cadence: 'daily', keep: 3 });
+  for (const samples of [[0], [1e9, FREE_SPACE_HEADROOM_BYTES]]) {
+    const readings = samples.slice();
+    const r = await runScheduledBackup(new Date(NOW), async () => readings.shift()!);
+    assert.equal(r.written, null);
+    assert.equal(readings.length, 0);
+    assert.match(r.errors.join(' '), /headroom/);
+    assert.deepEqual(r.pruned, []);
+  }
+});
+
 // One pass over the real thing: the file lands, it is the same zip
 // GET /backup/export builds, the cadence holds, and the prune spares the
 // operator's own zip.
@@ -579,7 +592,8 @@ test('the free-space decision declines only what genuinely will not fit', () => 
 
   // FAILS OPEN on anything unmeasurable — the write is attempted, because
   // taking the backup is the whole job.
-  for (const unmeasurable of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+  assert.equal(freeSpaceShortfall(0, ARCHIVE), need, 'zero bytes available is a measured full disk');
+  for (const unmeasurable of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
     assert.equal(freeSpaceShortfall(unmeasurable, ARCHIVE), null,
       `free=${unmeasurable} must fail open`);
   }

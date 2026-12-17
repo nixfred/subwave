@@ -258,6 +258,8 @@ test('only a line after a measured, long-enough line skips its lead-in', async t
 test('a line written over an unconsumed handoff keeps its lead-in', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   const first = join(STATE, 'stalled-first.wav');
+  const warnings: string[] = [];
+  t.mock.method(console, 'warn', (...args: unknown[]) => warnings.push(args.join(' ')));
   const second = join(STATE, 'stalled-second.wav');
   writeWav(first, 8000, 8000);
   writeWav(second, 8000, 8000);
@@ -276,6 +278,9 @@ test('a line written over an unconsumed handoff keeps its lead-in', async t => {
   }
   const uri = readFileSync(config.liquidsoap.sayFile, 'utf8');
   assert.match(uri, /stalled-second\.wav/, 'the second line replaced the unconsumed first');
+  const handoffs = warnings.filter(line => line.startsWith('[handoff]'));
+  assert.equal(handoffs.length, 1);
+  assert.match(handoffs[0], /^\[handoff\] say\.txt still pending after 1500ms at replacement \(item [0-9a-f]{12}\)\. Check mixer consumption\.$/);
   assert.doesNotMatch(uri, /subwave_no_leadin/, 'it reaches an empty queue, so it keeps the lead-in that ducks the music first');
   await exchange;
   unlinkSync(config.liquidsoap.sayFile);

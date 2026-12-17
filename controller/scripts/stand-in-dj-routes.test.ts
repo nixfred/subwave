@@ -11,10 +11,11 @@ import { after, beforeEach, test, type TestContext } from 'node:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createTempDir, removeTempDir } from './test-utils/temp-dir.js';
+import { createTempDir } from './test-utils/temp-dir.js';
 import { weekFor as fullScheduleWeek } from './test-utils/fixtures.js';
 import { listen } from './test-utils/http.js';
 
+// Keep state until createTempDir cleans up at process exit. Pending writes can outlive after().
 const root = createTempDir(join(tmpdir(), 'subwave-stand-in-routes-'));
 process.env.STATE_DIR = root;
 // requireAdmin is a no-op with these unset, so the dj router mounts bare.
@@ -110,8 +111,6 @@ after(async () => {
   seams.playSfx = real.playSfx;
   queue.senderBusy = false;
   await http.close();
-  await new Promise(resolve => setTimeout(resolve, 1_100));
-  await removeTempDir(root);
 });
 
 test('a styled say that comes back a stand-in is an error, with no sound effect', async t => {

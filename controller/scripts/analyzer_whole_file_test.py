@@ -789,12 +789,15 @@ def t_real_ffmpeg_fails_a_cut_off_stream_instead_of_measuring_it():
                 whole = aw.whole_file_facets(f"{server.base}/{mode}?u=dj&t=secret", ["loudness", "edges"])
                 assert whole["edges"]["status"] == "ok" and whole["loudness"]["status"] == "ok", (mode, whole)
                 assert abs(whole["edges"]["data"]["decoded_duration_ms"] - 12000) <= 25, (mode, whole)
-            for mode, says in (("cut", "prematurely"), ("nolen-cut", "decoded")):
+            # A short lengthless FLAC may hit the demuxer's EIO before the
+            # decoded-length check. Both are explicit evidence of truncation.
+            for mode, reasons in (("cut", ("prematurely",)),
+                                  ("nolen-cut", ("decoded", "Error during demuxing: Input/output error"))):
                 got = aw.whole_file_facets(f"{server.base}/{mode}?u=dj&t=secret", ["loudness", "edges"])
                 for facet in ("loudness", "edges"):
                     assert got[facet]["status"] == "failed", (mode, got)
                     reason = got[facet]["reason"]
-                    assert "ended early" in reason and says in reason, (mode, reason)
+                    assert "ended early" in reason and any(s in reason for s in reasons), (mode, reason)
                     assert "secret" not in reason, (mode, reason)
         finally:
             server.close()

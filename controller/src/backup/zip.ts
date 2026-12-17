@@ -12,7 +12,7 @@
 // operator media dirs. Host-specific and secret files stay put.
 import AdmZip from 'adm-zip';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, statfs } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +20,16 @@ import { STATE_DIR } from '../config.js';
 import * as settings from '../settings.js';
 import * as library from '../music/library.js';
 import * as libraryDb from '../music/library-db.js';
+import { freeSpaceShortfall } from './pure.js';
+
+export async function freeSpaceBytes(dir: string): Promise<number> {
+  try {
+    const fs = await statfs(dir);
+    return fs.blocks > 0 && fs.bsize > 0 ? fs.bavail * fs.bsize : Number.NaN;
+  } catch {
+    return Number.NaN;
+  }
+}
 
 export const BACKUP_FORMAT = 'subwave-backup';
 export const BACKUP_VERSION = 1;
@@ -55,7 +65,7 @@ export const appVersion = (() => {
 
 /**
  * Build the station snapshot. Returns a fully-populated `AdmZip` — the caller
- * decides whether that becomes a response body (`toBuffer()`) or a file.
+ * decides whether that becomes a response body or a file.
  *
  * The tmp dir the WAL-safe DB copy lands in is managed here and gone by the
  * time this resolves: `addLocalFile` reads its source eagerly, so the entry is
@@ -76,9 +86,16 @@ export async function buildBackupZip(): Promise<AdmZip> {
 
     // Tag DB — consistent online backup (WAL-safe), not a raw file copy.
     if (existsSync(join(STATE_DIR, 'library.db'))) {
+      await library.load();
+      // SQLite includes committed WAL pages that stat(library.db) misses.
+      const db = libraryDb.requireDb();
+      const dbBytes = Number(db.pragma('page_count', { simple: true }))
+        * Number(db.pragma('page_size', { simple: true }));
+      if (freeSpaceShortfall(await freeSpaceBytes(tmpdir()), dbBytes) !== null) {
+        throw new Error('insufficient temporary space for the library snapshot and backup headroom');
+      }
       tmpDir = await mkdtemp(join(tmpdir(), 'subwave-backup-'));
       const dbTmp = join(tmpDir, 'library.db');
-      await library.load(); // ensure the DB handle is open before backing up
       await libraryDb.backup(dbTmp);
       zip.addLocalFile(dbTmp, '', 'library.db');
     }

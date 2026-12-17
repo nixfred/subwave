@@ -12,12 +12,12 @@
 // first sweeps its OWN half-written temps (a killed run gets no unlink), and a
 // free-space pre-flight declines a write that would not fit. That pre-flight
 // FAILS OPEN — an unmeasurable filesystem still gets the write attempted.
-import { readdir, statfs, unlink } from 'node:fs/promises';
+import { readdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { STATE_DIR } from '../config.js';
 import * as settings from '../settings.js';
 import { writeFileAtomic } from '../util/atomic-file.js';
-import { buildBackupZip } from './zip.js';
+import { buildBackupZip, freeSpaceBytes } from './zip.js';
 import {
   backupDue,
   backupsToPrune,
@@ -58,7 +58,7 @@ const failed = (message: string): ScheduledBackupResult => ({
  *
  * `now` is injectable so a test can drive the cadence without waiting a day.
  */
-export async function runScheduledBackup(now: Date = new Date()): Promise<ScheduledBackupResult> {
+export async function runScheduledBackup(now: Date = new Date(), available = freeSpaceBytes): Promise<ScheduledBackupResult> {
   const cfg = settings.get()?.backups;
   const cadence = cfg?.cadence;
   // Short-circuit before the readdir AND before the temp sweep: a station that
@@ -93,9 +93,15 @@ export async function runScheduledBackup(now: Date = new Date()): Promise<Schedu
     // writeFileAtomic renames a `<name>.<hex>.tmp` into place, so a half-written
     // archive is never listed by GET /backup/restorable and a crash mid-write
     // leaves no corrupt restore point.
-    const buf = (await buildBackupZip()).toBuffer();
+    // Do not copy the DB or compress media if even the minimum reserve
+    // cannot fit. Check the exact compressed size again before publication.
+    if (freeSpaceShortfall(await available(STATE_DIR), 1) !== null) {
+      const why = 'backup skipped: insufficient destination headroom';
+      return { ...failed(why), sweptTemps, errors: [...errors, why] };
+    }
+    const buf = await (await buildBackupZip()).toBufferPromise();
     bytes = buf.length;
-    const shortfall = freeSpaceShortfall(await freeSpaceBytes(), bytes);
+    const shortfall = freeSpaceShortfall(await available(STATE_DIR), bytes);
     if (shortfall !== null) {
       // No file is written, so no stamp is recorded and the next tick retries.
       const why = `backup skipped — needs ${mb(bytes)} MB plus ${mb(FREE_SPACE_HEADROOM_BYTES)} MB `
@@ -128,19 +134,6 @@ export async function runScheduledBackup(now: Date = new Date()): Promise<Schedu
 }
 
 const mb = (bytes: number) => Math.max(1, Math.round(bytes / 1_000_000));
-
-/**
- * Free bytes on the state dir's volume, or NaN when `statfs` cannot answer. What
- * an unanswerable NaN means is `freeSpaceShortfall`'s decision, in pure.ts.
- */
-async function freeSpaceBytes(): Promise<number> {
-  try {
-    const fs = await statfs(STATE_DIR);
-    return Number(fs.bavail) * Number(fs.bsize);
-  } catch {
-    return Number.NaN;
-  }
-}
 
 // Remove half-written archives from a run killed before its rename. Only names
 // `isScheduledBackupTempName` recognises — every other `*.tmp` in the state dir

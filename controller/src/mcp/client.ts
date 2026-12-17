@@ -191,6 +191,7 @@ export class SubwaveClient {
       admin?: boolean;
       station?: boolean;
       allowStatuses?: number[];
+      speech?: boolean;
     } = {},
   ): Promise<T> {
     const url = `${this.config.baseUrl}${path}`;
@@ -199,7 +200,10 @@ export class SubwaveClient {
     try {
       res = await fetchWithTimeout(url, {
         method: init.method ?? "GET",
-        timeoutMs: 15_000,
+        // A local model can spend a minute generating before TTS even starts.
+        // Only explicit speech commands get this budget. Never retry a POST.
+        timeoutMs: init.speech ? 120_000 : 15_000,
+        bodyDeadline: true,
         headers: {
           ...(init.body !== undefined ? { "content-type": "application/json" } : {}),
           ...(this.config.forwardIp ? { "x-forwarded-for": this.config.forwardIp } : {}),
@@ -209,6 +213,11 @@ export class SubwaveClient {
         body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
       });
     } catch (err) {
+      if (init.speech && err instanceof Error && ['AbortError', 'TimeoutError'].includes(err.name)) {
+        throw new SubwaveError(
+          "Speech request timed out. It may still air. Check the station session and booth log before repeating it.",
+        );
+      }
       const reason = err instanceof Error ? err.message : String(err);
       throw new SubwaveError(
         `Could not reach the SUB/WAVE controller at ${url} (${reason}). ` +
@@ -220,6 +229,11 @@ export class SubwaveClient {
     try {
       body = await res.json();
     } catch {
+      if (res.ok) {
+        throw new SubwaveError(init.speech
+          ? "Incomplete speech response. It may still air. Check the station session and booth log before repeating it."
+          : "The controller returned an incomplete or invalid JSON response.");
+      }
       body = undefined;
     }
     const field = (key: string): string | undefined => {
@@ -356,6 +370,7 @@ export class SubwaveClient {
   ): Promise<DjSayResult> {
     return this.call<DjSayResult>("/dj/say", {
       method: "POST",
+      speech: true,
       admin: true,
       body: { text, mode, kind, ...(sfx ? { sfx } : {}) },
     });
@@ -365,6 +380,7 @@ export class SubwaveClient {
   async djSegment(type: string): Promise<DjSegmentResult> {
     return this.call<DjSegmentResult>("/dj/segment", {
       method: "POST",
+      speech: true,
       admin: true,
       body: { type },
     });
@@ -379,6 +395,7 @@ export class SubwaveClient {
   async runSkill(name: string): Promise<DjSkillResult> {
     return this.call<DjSkillResult>("/dj/skill", {
       method: "POST",
+      speech: true,
       admin: true,
       body: { name },
     });

@@ -14,6 +14,8 @@ export interface IdleWindow {
 /** `subsonic_id` drives MediaSession artwork via the `/api/cover/:id` proxy;
  *  jingles and scanning have no id. */
 export interface NowPlayingTrack {
+  /** Mixer start time, in epoch seconds, for this play of the recording. */
+  timestamp?: number;
   title?: string;
   artist?: string;
   album?: string;
@@ -219,6 +221,7 @@ export interface RequestResult {
 /** `/state` response. The booth log (`djLog`) is operator diagnostics and is
  *  not part of this public read; older controllers still send it. */
 export interface StationState {
+  current?: QueueEntry | null;
   upcoming: QueueEntry[];
   history: QueueEntry[];
   timezone?: string;

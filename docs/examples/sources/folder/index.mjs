@@ -103,6 +103,8 @@ export default (ctx) => {
         contentType: AUDIO[ext],
         size: st.size,
         ...(measured ? { duration: timing.seconds } : {}),
+        ...(measured && (timing.explicitStatus === 'explicit' || timing.explicitStatus === 'clean')
+          ? { explicitStatus: timing.explicitStatus } : {}),
         path: rel,
         created: st.mtime.toISOString(),
       };

@@ -12,11 +12,13 @@ import assert from 'node:assert/strict';
 import { weekFor as fullScheduleWeek } from './test-utils/fixtures.js';
 import { chatCompletionResponse } from './test-utils/llm.js';
 import { after, beforeEach, test, type TestContext } from 'node:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { createTempDir } from './test-utils/temp-dir.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const root = mkdtempSync(join(tmpdir(), 'subwave-speech-label-'));
+// Keep state until createTempDir cleans up at process exit. Pending writes can outlive after().
+const root = createTempDir(join(tmpdir(), 'subwave-speech-label-'));
 process.env.STATE_DIR = root;
 
 const settings = await import('../src/settings.js');
@@ -87,13 +89,11 @@ beforeEach(async () => {
   session.start(ctx());
 });
 
-after(async () => {
+after(() => {
   (queue as any)._speak = realSpeak;
   (queue as any)._airVoice = realAirVoice;
   (queue as any)._airExchange = realAirExchange;
   queue.senderBusy = false;
-  await new Promise(resolve => setTimeout(resolve, 1_100));
-  rmSync(root, { recursive: true, force: true });
 });
 
 // ── announce() without a persona — the /dj/say path ──────────────────────────
