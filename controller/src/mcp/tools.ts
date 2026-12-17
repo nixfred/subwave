@@ -22,6 +22,33 @@ function text(value: unknown): { type: "text"; text: string } {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// Keep the cheap container probe independent of music and the AI. A successful
+// MCP check needs positive evidence from both public station feeds. Only expose
+// the verdict, never the raw feeds or exception bodies.
+async function broadcastStatus(client: SubwaveClient) {
+  if (!(await client.health())) return "unknown";
+  const [np, state] = await Promise.all([
+    client.nowPlaying().catch(() => null),
+    client.state().catch(() => null),
+  ]);
+  if (np?.streamOnline === false) return "offline";
+  if (state?.streamIdle === true) return "idle";
+  if (state?.musicStarved === true) return "emergency";
+  if (np?.streamOnline !== true || state?.streamIdle !== false || state.musicStarved !== false) {
+    return "unknown";
+  }
+  const track = np.nowPlaying;
+  if (!track || typeof track !== "object") return "unknown";
+  const { timestamp, duration } = track as Record<string, unknown>;
+  if (typeof timestamp !== "number" || !Number.isFinite(timestamp) || timestamp <= 0) return "unknown";
+  // The marker is at the live edge in epoch seconds. Allow slow transitions
+  // and clock skew. Never impose a fixed song length on long-form content.
+  const age = Date.now() / 1000 - timestamp;
+  if (age < -60) return "unknown";
+  if (typeof duration !== "number" || !Number.isFinite(duration) || duration <= 0) return "unmeasured";
+  return age > duration + 60 ? "stale" : "playing";
+}
+
 /**
  * Wrap a tool body so SubwaveError (and anything else) becomes an MCP error
  * result the agent can read, rather than a thrown exception. The error text is
@@ -114,21 +141,24 @@ export function registerSubwaveTools(
   server.registerTool(
     "subwave_health",
     {
-      title: "SUB/WAVE liveness",
+      title: "SUB/WAVE broadcast status",
       description:
-        "Check that the SUB/WAVE controller is reachable and the station reports on-air. " +
-        "Call this first when other tools fail — it separates 'stack is down' from " +
-        "'endpoint-specific problem'.",
+        "Check controller reachability, stream status, idle and emergency flags and track age. " +
+        "A metadata check only. It does not decode audio.",
       inputSchema: {},
-      outputSchema: output({ onAir: z.boolean() }),
+      outputSchema: output({
+        onAir: z.boolean(),
+        status: z.enum(["playing", "offline", "idle", "emergency", "stale", "unmeasured", "unknown"]),
+      }),
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     () =>
       run(async () => {
-        const onAir = await client.health();
+        const status = await broadcastStatus(client);
+        const onAir = status === "playing";
         return {
-          content: [text(onAir ? "SUB/WAVE is on-air." : "Controller reachable, but not reporting on-air.")],
-          structuredContent: { onAir },
+          content: [text(`Controller reachable. Broadcast status: ${status} (metadata only).`)],
+          structuredContent: { onAir, status },
         };
       }),
   );

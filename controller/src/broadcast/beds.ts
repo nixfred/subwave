@@ -48,6 +48,38 @@ async function statOrNull(p: string) {
   try { return await stat(p); } catch { return null; }
 }
 
+// A bed can cover speech only for its measured length. Recheck the restored
+// bytes and bind every file to its slug just as the upload path does.
+export async function restoreMeta(raw: unknown): Promise<{ dropped: string[] }> {
+  const items = (raw as { items?: unknown })?.items;
+  if (!items || typeof items !== 'object' || Array.isArray(items)) throw new Error('Invalid bed catalog');
+  const next: Record<string, unknown> = {};
+  const dropped: string[] = [];
+  for (const [name, info] of Object.entries(items)) {
+    const file = info?.file;
+    if (!name || slugify(name) !== name || typeof file !== 'string'
+        || !isAcceptedAudio(file) || file !== `${name}.${extOf(file)}`) {
+      dropped.push(name);
+      continue;
+    }
+    const durationSec = await probeDurationSec(`${DIR}/${file}`);
+    if (durationSec == null || durationSec < MIN_DURATION_SEC) {
+      dropped.push(name);
+      continue;
+    }
+    const builtin = DEFAULT_BEDS.some(bed => bed.name === name);
+    next[name] = {
+      name, file, durationSec, builtin,
+      source: builtin ? 'bundled' : info.source === 'generated' ? 'generated' : 'upload',
+      description: typeof info.description === 'string' ? info.description : '',
+      ...(typeof info.prompt === 'string' ? { prompt: info.prompt } : {}),
+      ...(typeof info.createdAt === 'string' ? { createdAt: info.createdAt } : {}),
+    };
+  }
+  await saveMeta({ items: next });
+  return { dropped };
+}
+
 // The listed beds, with file existence verified.
 export async function list() {
   const meta = await loadMeta();

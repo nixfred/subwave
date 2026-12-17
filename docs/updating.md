@@ -19,7 +19,7 @@ Two minutes, once, and rollback stops being a research project.
 `settings.json`, the
 show schedule, the library tag database (`library.db` — a consistent online
 copy, not a raw file grab), the never-play list (`blocklist.json`: blocked
-tracks, albums, artists and rules), your jingles, SFX, custom voices, themes,
+tracks, albums, artists and rules), your jingles, SFX, music beds, custom voices, themes,
 skills and persona avatars.
 
 Two things it deliberately does **not** contain:
@@ -186,7 +186,17 @@ day" discovery later.
 ./scripts/health-check.sh            # clone installs: containers + /api/health
                                      # + /api/now-playing + a log scan
 curl -s http://localhost:7700/api/health     # anywhere: {"status":"on-air"}
+./scripts/health-check.sh --aircheck http://localhost:7700
 ```
+
+The optional aircheck runs from any host with Bash, curl, jq, GNU timeout
+and ffmpeg. It checks the broadcast verdict via HTTP MCP and decodes six
+seconds past the initial MP3 burst. It exits nonzero for emergency playback,
+stale metadata, an unavailable feed, insufficient audio or a mean below
+-50 dB. Unknown duration alone still allows an audio check. Intentional idle
+exits successfully without opening the stream. The probe needs a station
+that allows unauthenticated reads and counts as a listener while connected.
+Confirm repeated failures before acting on an unusually quiet passage.
 
 Then:
 

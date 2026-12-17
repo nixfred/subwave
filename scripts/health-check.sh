@@ -3,13 +3,51 @@
 # host port Caddy is mapped to, then runs the canonical checks:
 #   - container status
 #   - /api/health
-#   - /api/now-playing (proves the full pipeline, not just that a container is up)
+#   - /api/now-playing (controller metadata)
 #   - log scan for errors over the last 2 minutes
+# Or: --aircheck http://127.0.0.1:7700 for a listener-side check without Docker.
 #
 # Exits 0 if everything looks healthy, 1 otherwise.
 # Designed to be readable to a human at a glance, not a strict CI gate.
 
 set -u
+
+# Use the same station verdict as agents, then test decoded sound past the
+# initial Icecast burst. Opt in because the connection counts as a listener.
+if [[ ${1:-} == --aircheck ]]; then
+  set -eo pipefail
+  edge=${2:-}
+  [[ $edge =~ ^https?:// ]] || { echo 'Expected --aircheck http[s]://host[:port]' >&2; exit 2; }
+  edge=${edge%/}
+  status=$(curl -fsS --max-time 18 "$edge/api/mcp" \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    --data '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"subwave_health","arguments":{}}}' |
+    jq -er '.result.structuredContent.status // "unavailable"')
+  echo "Broadcast: $status"
+  case $status in
+    idle) echo 'Intentional idle. No listener connected.'; exit 0 ;;
+    playing|unmeasured) ;;
+    *) exit 1 ;;
+  esac
+  burst=$(curl -fsS --max-time 8 "$edge/api/now-playing" |
+    jq -er '.stream.bufferSeconds | numbers | select(. >= 0 and . <= 60) | ceil')
+  # No capture files. A truncated response can exit ffmpeg successfully, so
+  # also require at least five seconds of output from the six-second window.
+  if ! result=$(timeout "$((burst + 20))" ffmpeg -nostdin -hide_banner -nostats \
+      -progress pipe:1 -i "$edge/stream.mp3" -t 6 \
+      -af "atrim=start=$burst,asetpts=PTS-STARTPTS,volumedetect" -f null - 2>&1); then
+    echo 'Audio decode failed or timed out.' >&2
+    exit 1
+  fi
+  awk -F= '/^out_time_us=[0-9]+$/ { us=$2 }
+    /mean_volume: / { split($0, parts, "mean_volume: "); level=parts[2] }
+    END {
+      if (us+0 < 5000000 || level !~ /^-?[0-9.]+ dB/) { print "Insufficient decoded audio"; exit 1 }
+      print "Decoded " us/1000000 " seconds, mean " level
+      if (level+0 < -50) { print "Possible silence"; exit 1 }
+    }' <<< "$result"
+  exit 0
+fi
 
 # Resolve repo root from this script's location (works regardless of cwd).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

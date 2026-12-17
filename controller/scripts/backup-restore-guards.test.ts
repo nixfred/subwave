@@ -80,6 +80,13 @@ const outcome = await restore(backupOf([
   })],
   ['jingles.m3u', '/somewhere/else/entirely.wav\n'],
   ['jingles/jingle_good.wav', 'ident bytes'],
+  ['beds.json', JSON.stringify({ items: {
+    night: { file: 'night.mp3', durationSec: 999, builtin: true },
+    short: { file: 'short.mp3', durationSec: 999 },
+    escape: { file: '../night.mp3' },
+  } })],
+  ['beds/night.mp3', readFileSync(new URL('../../sounds/bed.mp3', import.meta.url))],
+  ['beds/short.mp3', readFileSync(new URL('../../sounds/emergency.mp3', import.meta.url))],
   ['sfx.json', JSON.stringify({
     items: {
       airhorn: { name: 'airhorn', file: 'airhorn.mp3', durationSec: 1.5, builtin: true },
@@ -112,6 +119,18 @@ test('the restore succeeds and reports what it left out', () => {
   assert.ok(skipped.some(s => s.startsWith('skills/Mixed/SKILL.md')));
   assert.ok(skipped.some(s => s.startsWith('skills/link')));
   assert.ok(skipped.some(s => s.includes('../settings.json') || s.includes('"escape"')));
+});
+
+test('a custom bed survives export with measured duration and no borrowed builtin flag', async t => {
+  const { probeDurationSec } = await import('../src/audio/audio-import.js');
+  const measured = await probeDurationSec(path.join(stateRoot, 'beds/night.mp3'));
+  if (!measured) return t.skip('ffprobe unavailable');
+  const zip = await buildBackupZip();
+  const items = JSON.parse(zip.readAsText('beds.json')).items;
+  assert.deepEqual(Object.keys(items), ['night']);
+  assert.equal(items.night.durationSec, measured);
+  assert.equal(items.night.builtin, false);
+  assert.deepEqual(zip.readFile('beds/night.mp3'), readFileSync(new URL('../../sounds/bed.mp3', import.meta.url)));
 });
 
 test('the never-play list restores into the live list, through the boot parser', () => {
@@ -252,7 +271,7 @@ test('an oversized JSON member is refused by its declared size', async () => {
 });
 
 test('ZIP path aliases cannot overwrite routed sidecars or the jingle playlist', async () => {
-  const files = ['jingles.m3u', 'jingles.json', 'sfx.json', 'blocklist.json'];
+  const files = ['jingles.m3u', 'jingles.json', 'sfx.json', 'beds.json', 'blocklist.json'];
   const before = new Map(files.map(file => [file, readFileSync(path.join(stateRoot, file))]));
   for (const file of files) {
     for (const suffix of ['/.', '//.', '\\.']) {

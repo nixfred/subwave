@@ -9,7 +9,7 @@
 //
 //   - Ids are NATIVE: a short hash of each file's relative path. The router
 //     namespaces them (fold-<hash>); the plugin never has to.
-//   - Objects are LOOSE: no genres, no durations, no years. The router fills
+//   - Objects are LOOSE: no genres, optional durations, no years. The router fills
 //     neutral defaults, and the controller's analyzer measures the audio.
 //   - stream() hands the router bytes and headers; the router does the HTTP.
 //
@@ -18,7 +18,7 @@
 
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, relative, sep } from 'node:path';
 
 const AUDIO = { '.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.m4a': 'audio/mp4', '.wav': 'audio/wav' };
@@ -47,6 +47,20 @@ async function walk(root, dir, out) {
   }
 }
 
+// Optional timing for a premeasured library. No probe processes on the router
+// or stream path. A missing, stale or malformed index leaves timing unknown.
+async function timings(root) {
+  try {
+    const path = join(root, '.subwave-durations.json');
+    const st = await lstat(path);
+    if (!st.isFile() || st.size > 8 * 1024 * 1024) return {};
+    const entries = JSON.parse(await readFile(path, 'utf8'));
+    return entries && typeof entries === 'object' && !Array.isArray(entries) ? entries : {};
+  } catch {
+    return {};
+  }
+}
+
 /** @type {import('@subwave/source-sdk').SourceFactory} */
 export default (ctx) => {
   const root = String(ctx.config.path);
@@ -61,6 +75,7 @@ export default (ctx) => {
     const files = [];
     await walk(root, root, files);
     files.sort();
+    const durations = await timings(root);
     const songs = new Map();
     const albums = new Map();
     const artists = new Map();
@@ -72,6 +87,9 @@ export default (ctx) => {
       const albumId = hash(`album:${artistName}/${albumName}`);
       const { track, title } = parseName(rel);
       const st = await stat(join(root, rel));
+      const timing = durations[rel.split(sep).join('/')];
+      const measured = timing?.size === st.size && timing.mtimeMs === Math.trunc(st.mtimeMs)
+        && Number.isSafeInteger(timing.seconds) && timing.seconds > 0;
       const ext = extname(rel).toLowerCase();
       const song = {
         id: hash(`song:${rel}`),
@@ -84,6 +102,7 @@ export default (ctx) => {
         suffix: ext.slice(1),
         contentType: AUDIO[ext],
         size: st.size,
+        ...(measured ? { duration: timing.seconds } : {}),
         path: rel,
         created: st.mtime.toISOString(),
       };

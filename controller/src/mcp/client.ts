@@ -288,7 +288,7 @@ export class SubwaveClient {
 
   // -------------------------------------------------------------- public --
 
-  /** GET /health — liveness probe; resolves to true when the stream is on-air. */
+  /** GET /health is controller liveness only. The route returns a constant. */
   async health(): Promise<boolean> {
     const body = await this.call<{ status?: string }>("/health");
     return body.status === "on-air";

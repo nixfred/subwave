@@ -24,6 +24,7 @@ import { migrateImportedPersona } from '../personas/import-migration.js';
 import { requireAdmin } from '../middleware/auth.js';
 import * as jingles from '../broadcast/jingles.js';
 import * as sfx from '../broadcast/sfx.js';
+import * as beds from '../broadcast/beds.js';
 import * as blocklist from '../music/blocklist.js';
 import { clearWalk } from '../music/library-walk.js';
 import {
@@ -48,7 +49,12 @@ const RESTORABLE = new Set<string>([...INCLUDE_FILES, ...INCLUDE_DIRS]);
 // through the skill import's guards, so any tool.mjs arrives quarantined.
 // blocklist.json goes through blocklist.restore (the boot parser, and the live
 // in-memory list, which a file copy would leave stale until a restart).
-const ROUTED_FILES = new Set<string>(['jingles.json', 'jingles.m3u', 'sfx.json', 'blocklist.json']);
+const SIDECARS = {
+  'jingles.json': jingles.restoreMeta,
+  'sfx.json': sfx.restoreMeta,
+  'beds.json': beds.restoreMeta,
+};
+const ROUTED_FILES = new Set<string>([...Object.keys(SIDECARS), 'jingles.m3u', 'blocklist.json']);
 
 // manifest.json, settings.json, a theme and a sidecar are read into memory, so
 // each is bounded by its DECLARED size before it is inflated. Generous: a
@@ -169,8 +175,8 @@ async function applyBackupZip(body: Buffer): Promise<RestoreOutcome> {
 
   // The routed members, read and checked before anything is written, so a bad
   // one refuses the restore rather than landing half of it.
-  const sidecars: { file: 'jingles.json' | 'sfx.json'; data: unknown }[] = [];
-  for (const file of ['jingles.json', 'sfx.json'] as const) {
+  const sidecars: { file: keyof typeof SIDECARS; data: unknown }[] = [];
+  for (const file of Object.keys(SIDECARS) as (keyof typeof SIDECARS)[]) {
     const read = readJsonMember(zip, file);
     if (!read) continue;
     if ('error' in read) return { ok: false, status: 400, error: `${read.error} in backup` };
@@ -228,9 +234,7 @@ async function applyBackupZip(body: Buffer): Promise<RestoreOutcome> {
 
     // 1b) Sidecars through their owners; the playlist is rebuilt, never copied.
     for (const { file, data } of sidecars) {
-      const { dropped } = file === 'jingles.json'
-        ? await jingles.restoreMeta(data)
-        : await sfx.restoreMeta(data);
+      const { dropped } = await SIDECARS[file](data);
       for (const name of dropped) skipped.push(`${file}: "${name}" is not a usable entry`);
       restored.push(file);
     }

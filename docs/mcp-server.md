@@ -68,7 +68,7 @@ intent-shaped tools.
 
 | Tool | Endpoint | Auth | Mutates air? |
 |---|---|---|---|
-| `subwave_health` | `GET /health` | none | no |
+| `subwave_health` | `GET /health`, `/now-playing`, `/state` | none | no |
 | `subwave_now_playing` | `GET /now-playing` | none | no |
 | `subwave_station_state` | `GET /state` (+ `GET /debug/dj-log` with admin creds) | none (booth log: admin) | no |
 | `subwave_schedule` | `GET /schedule` | none | no |
@@ -91,7 +91,14 @@ intent-shaped tools.
 
 ### Read tools — `subwave_health`, `subwave_now_playing`, `subwave_station_state`, `subwave_schedule`, `subwave_session`
 
-All read-only passthroughs. `now-playing` returns the current track, station
+`subwave_health` combines controller liveness, mount status, deliberate idle,
+the music starvation marker and track timing. Only `playing` sets `onAir`
+to true. Other results are `idle`, `offline`, `emergency`, `unmeasured`
+(no usable length), `stale` (over a minute past the expected end) or
+`unknown` (missing or inconsistent evidence). This reports metadata.
+Verify audible output separately with a decoder.
+
+`now-playing` returns the current track, station
 context (time, weather, dominant mood), and live listener counts; `state`
 returns the upcoming queue and recent history, plus the DJ booth log when the
 connection carries admin credentials (the log is operator diagnostics, so the
@@ -264,6 +271,12 @@ prompt.
 | `SUBWAVE_ADMIN_USER` | — | Matches the controller's `ADMIN_USER`. |
 | `SUBWAVE_ADMIN_PASS` | — | Matches the controller's `ADMIN_PASS`. |
 | `SUBWAVE_STATION_PASSWORD` | — | Matches `settings.privacy.password`. Only needed for `subwave_similar_tracks` on a station with a privacy lock on. |
+
+For Codex, install controller dependencies and use Node 22.9 or later.
+The project launcher optionally reads the ignored `.env.mcp.local` in the
+checkout. Keep it owner-only. Pin `SUBWAVE_API_URL` to your trusted controller
+before supplying `SUBWAVE_ADMIN_USER` and `SUBWAVE_ADMIN_PASS` there. Omit
+credentials for listener access. Reconnect MCP after changing the file.
 
 In dev the controller is exposed directly on `:7701`. In prod only Caddy binds
 a host port, so the server must target `:7700/api` — the `handle_path` rule

@@ -13,7 +13,13 @@ Plays audio files straight from a folder, with no music server. It is the worked
       cover.jpg
 ```
 
-Artist and album come from the folder names, track number and title from the file name. No tags are read, so there are no genres or years, and durations are measured by the station's analyzer rather than reported up front.
+Artist and album come from the folder names, track number and title from the file name. No tags are read, so there are no genres or years. Normally the station's analyzer measures durations.
+
+For an already measured collection, an optional `.subwave-durations.json` at the music root makes lengths available before analysis. Key each recording by its slash-separated relative path. Use positive whole seconds, byte size and modification time truncated to Unix milliseconds. The plugin ignores stale rows, missing files and invalid indexes. The index must be a regular file up to 8 MiB. Refresh it after replacing audio.
+
+```json
+{"Artist/Album/01 Song title.flac":{"seconds":214,"size":25442631,"mtimeMs":1700000000000}}
+```
 
 ## Install
 

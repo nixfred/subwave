@@ -8,7 +8,7 @@
 
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync } from 'node:fs';
+import { rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runConformance, type Report } from './conformance.js';
@@ -53,6 +53,29 @@ test('the documented example plugin (a music folder) passes, as a third-party pl
     const report = await runConformance(resolve(here, '../../docs/examples/sources/folder'), { config: { path: music } });
     assertPasses(report);
     assert.equal(report.checks.find((c) => c.name.startsWith('stream honours Range'))?.outcome, 'pass');
+  } finally {
+    rmSync(music, { recursive: true, force: true });
+  }
+});
+
+test('folder timing is optional and tied to the indexed recording', async () => {
+  const music = makeMusicFolder();
+  try {
+    const plugin = await import(resolve(here, '../../docs/examples/sources/folder/index.mjs'));
+    const rel = 'Sigur Rós/Takk.../01 Takk.wav';
+    const st = statSync(join(music, rel));
+    const timing = { size: st.size, mtimeMs: Math.trunc(st.mtimeMs), seconds: 1 };
+    for (const [row, expected] of [
+      [timing, 1], [{ ...timing, size: 1 }, undefined], [{ ...timing, mtimeMs: 0 }, undefined],
+      [{ ...timing, seconds: -1 }, undefined], [null, undefined],
+    ] as const) {
+      writeFileSync(join(music, '.subwave-durations.json'), row ? JSON.stringify({ [rel]: row }) : '{');
+      const source = plugin.default({ config: { path: music }, log: { info() {} } });
+      const tracks = await source.randomSongs(10);
+      const track = tracks.find((song: { title: string }) => song.title === 'Takk');
+      assert.ok(track);
+      assert.equal(track.duration, expected);
+    }
   } finally {
     rmSync(music, { recursive: true, force: true });
   }

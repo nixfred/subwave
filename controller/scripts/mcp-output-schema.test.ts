@@ -82,6 +82,40 @@ function sensitiveKeys(node: unknown, path = '$'): string[] {
   return hits;
 }
 
+test('subwave_health distinguishes a live controller from current programme evidence', async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const track = { timestamp: now - 10, duration: 60 };
+  const healthy = { streamIdle: false, musicStarved: false };
+  const live = { streamOnline: true, nowPlaying: track };
+  for (const [status, np, state] of [
+    ['playing', live, healthy],
+    ['offline', { ...live, streamOnline: false }, healthy],
+    ['idle', live, { ...healthy, streamIdle: true }],
+    ['emergency', live, { ...healthy, musicStarved: true }],
+    ['stale', { ...live, nowPlaying: { ...track, timestamp: now - 150 } }, healthy],
+    ['playing', { ...live, nowPlaying: { duration: 7200, timestamp: now - 3600 } }, healthy],
+    ['unmeasured', { ...live, nowPlaying: { timestamp: now } }, healthy],
+    ['unknown', { ...live, nowPlaying: null }, healthy],
+    ['unknown', live, {}],
+    ['unknown', live, null],
+  ] as const) {
+    const mcp = await connect({
+      health: async () => true,
+      nowPlaying: async () => np,
+      state: async () => {
+        if (!state) throw new Error('unavailable');
+        return state;
+      },
+    });
+    try {
+      const result = await mcp.callTool({ name: 'subwave_health', arguments: {} });
+      assert.deepEqual(result.structuredContent, { status, onAir: status === 'playing' });
+    } finally {
+      await mcp.close();
+    }
+  }
+});
+
 test('tools still publish output schemas (the checks below are not vacuous)', async () => {
   const withOutput = (await publishedTools()).filter((t) => t.outputSchema);
   assert.ok(withOutput.length >= 12, `expected at least 12 output schemas, got ${withOutput.length}`);
