@@ -179,10 +179,10 @@ export function cacheAppearance(resolved: ResolvedAppearance): void {
 }
 
 /** The listener's per-browser theme override id; null when unset or unreadable. */
-export function loadThemeOverride(): string | null {
+export function loadThemeOverride(admin = false): string | null {
   if (typeof window === 'undefined') return null;
   try {
-    const raw = window.localStorage.getItem(OVERRIDE_KEY);
+    const raw = window.localStorage.getItem(admin ? 'subwave-admin-theme' : OVERRIDE_KEY);
     return raw && raw.length > 0 ? raw : null;
   } catch {
     return null;
@@ -191,11 +191,12 @@ export function loadThemeOverride(): string | null {
 
 /** Save the listener's theme override; null drops it and re-follows the station.
  *  Storage failures are swallowed — the override is not load-bearing. */
-export function saveThemeOverride(id: string | null): void {
+export function saveThemeOverride(id: string | null, admin = false): void {
   if (typeof window === 'undefined') return;
   try {
-    if (id) window.localStorage.setItem(OVERRIDE_KEY, id);
-    else window.localStorage.removeItem(OVERRIDE_KEY);
+    const key = admin ? 'subwave-admin-theme' : OVERRIDE_KEY;
+    if (id) window.localStorage.setItem(key, id);
+    else window.localStorage.removeItem(key);
   } catch { /* private mode / quota — non-fatal */ }
 }
 

@@ -46,7 +46,15 @@ import {
   Music2,
   Cable,
   Grid3x3,
+  Search,
+  AudioWaveform,
+  Menu,
 } from 'lucide-react';
+import { StudioMode, LIVE_TOOLS, workspaceFor, studioLabels } from './studio';
+import { SECTIONS, SETTINGS_INDEX, sectionById } from './settings/registry';
+import { settingsHref } from './settings/settings-link';
+import { cardAnchor } from './ui';
+import { useThemeSwitcher } from '../ThemeProvider';
 import { useAdminAuth } from '../../lib/adminAuth';
 import type { SignInResult } from '../../lib/adminAuth';
 import type { AdminFetch } from '../../lib/admin-query';
@@ -280,6 +288,7 @@ function resolveCrumb(pathname: string | null): { section?: string; page: string
 }
 
 export interface AdminShellProps {
+  classic?: boolean;
   children: ReactNode;
   // Resolved server-side from the `sidebar_state` cookie so the rail renders
   // collapsed/expanded on first paint without a hydration flash.
@@ -289,7 +298,7 @@ export interface AdminShellProps {
 // Routes that take the whole inset — no max-width, no padding.
 const FULL_BLEED_ROUTES = ['/admin/shows/schedule'];
 
-export default function AdminShell({ children, defaultOpen = true }: AdminShellProps) {
+export default function AdminShell({ children, defaultOpen = true, classic = false }: AdminShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { auth, needsAuth, hydrated, lockedUntil, signIn, signOut, adminFetch } = useAdminAuth();
@@ -297,6 +306,10 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
   // Navidrome down raises the starve banner too; show only the specific one.
   const [navidromeOk, setNavidromeOk] = useState(true);
   const [musicStarved, setMusicStarved] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
+  const theme = useThemeSwitcher();
+  const studioClass = theme?.themes.some(t => t.id === theme.overrideId) ? 'admin-studio' : 'admin-studio admin-night';
 
   const handleSignIn = useCallback(
     async (user: string, pass: string): Promise<SignInResult> => {
@@ -327,8 +340,8 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
 
   if (!auth || needsAuth) {
     return (
-      <div className="admin-root paper min-h-screen">
-        <SignedOutHeader />
+      <div className={classic ? 'admin-root paper min-h-screen' : `admin-root ${studioClass}`}>
+        <SignedOutHeader studio={!classic} />
         <div className="mx-auto max-w-[1440px] px-7 py-12">
           <SignInForm onSubmit={handleSignIn} lockedUntil={lockedUntil} />
         </div>
@@ -336,6 +349,38 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
     );
   }
 
+  const banners = (
+    <>
+      <NavidromeBanner adminFetch={adminFetch} onStatus={setNavidromeOk} />
+      <MusicStarvedBanner adminFetch={adminFetch} suppressed={!navidromeOk} onStatus={setMusicStarved} />
+    </>
+  );
+  const changeLayout = () => {
+    document.cookie = `subwave_console=${classic ? 'studio' : 'classic'}; Path=/admin; Max-Age=31536000; SameSite=Lax`;
+    window.location.reload();
+  };
+  if (!classic) {
+    return (
+      <AdminQueryProvider key={auth}>
+        <StudioMode.Provider value>
+          <div className={`admin-root ${studioClass}`}>
+            <SidebarProvider className="admin-frame">
+              <StudioBar pathname={pathname} adminFetch={adminFetch} find={() => setFindOpen(true)}
+                navidromeOk={navidromeOk} musicStarved={musicStarved}
+                signOut={() => setConfirmLogout(true)} classic={changeLayout} />
+              {banners}
+              <main key={pathname} className={fullBleed ? 'admin-workspace admin-wide' : 'admin-workspace'}>
+                {children}
+              </main>
+            </SidebarProvider>
+            <AdminCommandMenu open={findOpen} setOpen={setFindOpen} />
+            <V3AlertDialog open={confirmLogout} onOpenChange={setConfirmLogout} title="Sign out"
+              description="Sign out of the admin console on this browser?" confirmLabel="Sign out" danger onConfirm={signOut} />
+          </div>
+        </StudioMode.Provider>
+      </AdminQueryProvider>
+    );
+  }
   return (
     <AdminQueryProvider key={auth}>
       <div className="admin-root paper admin-booth">
@@ -348,12 +393,8 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
               navidromeOk={navidromeOk}
               musicStarved={musicStarved}
             />
-            <NavidromeBanner adminFetch={adminFetch} onStatus={setNavidromeOk} />
-            <MusicStarvedBanner
-              adminFetch={adminFetch}
-              suppressed={!navidromeOk}
-              onStatus={setMusicStarved}
-            />
+            <button type="button" className="admin-return" onClick={changeLayout}>Use studio console</button>
+            {banners}
             <div
               className={
                 fullBleed
@@ -376,7 +417,7 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
             </div>
           </SidebarInset>
         </SidebarProvider>
-        <AdminCommandMenu />
+        <AdminCommandMenu open={findOpen} setOpen={setFindOpen} />
       </div>
     </AdminQueryProvider>
   );
@@ -384,9 +425,8 @@ export default function AdminShell({ children, defaultOpen = true }: AdminShellP
 
 // Cmd/Ctrl+K panel jump list. A modifier combo, so it is safe to honour even
 // while a field is focused.
-function AdminCommandMenu() {
+function AdminCommandMenu({ open, setOpen }: { open: boolean; setOpen: React.Dispatch<React.SetStateAction<boolean>> }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -399,42 +439,142 @@ function AdminCommandMenu() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [setOpen]);
 
   const go = (href: string) => () => {
     setOpen(false);
     router.push(href);
   };
 
-  const targets: { href: string; label: string; group: string }[] = [];
+  if (!open) return null;
+  const targets: { href: string; label: string; group: string; aliases?: string }[] = [];
   for (const section of NAV_SECTIONS) {
     for (const item of section.items) {
-      targets.push({ href: item.href, label: item.label, group: section.label });
+      targets.push({ href: item.href, label: studioLabels[item.id] ?? item.label, group: workspaceFor(item.id), aliases: item.label });
       for (const child of item.children ?? []) {
         targets.push({
           href: child.href,
           label: `${item.label} → ${child.label}`,
-          group: section.label,
+          group: workspaceFor(item.id),
         });
       }
     }
   }
 
+  for (const tool of LIVE_TOOLS) targets.push({ ...tool, group: 'Live' });
+  targets.push({ href: '/admin/stations', label: 'Stations', group: 'System' });
+  for (const section of SECTIONS) {
+    targets.push({ href: settingsHref(section.id), label: section.label, group: 'Settings', aliases: section.hint });
+  }
   return (
     <CommandDialog open={open} onOpenChange={setOpen} label="Admin command menu">
-      <CommandInput placeholder="Jump to a panel…" />
+      <CommandInput placeholder="Find a tool or setting…" />
       <CommandList>
         <CommandEmpty>No matches.</CommandEmpty>
         <CommandGroup heading="Go to">
           {targets.map(t => (
-            <CommandItem key={`${t.href}::${t.label}`} value={t.label} onSelect={go(t.href)}>
+            <CommandItem key={`${t.href}::${t.label}`} value={`${t.label} ${t.group}`} keywords={[t.aliases ?? '']} onSelect={go(t.href)}>
               <span>{t.label}</span>
               <CommandShortcut>{t.group}</CommandShortcut>
             </CommandItem>
           ))}
         </CommandGroup>
+        <CommandGroup heading="Settings">
+          {SETTINGS_INDEX.map((entry, index) => (
+            <CommandItem key={index} value={`${entry.label} ${entry.card} #${index}`}
+              keywords={[sectionById(entry.section)?.label ?? '', entry.keywords ?? '']}
+              onSelect={go(settingsHref(entry.section, cardAnchor(entry.card)))}>
+              {entry.label}
+              <CommandShortcut>{entry.card}</CommandShortcut>
+            </CommandItem>
+          ))}
+        </CommandGroup>
       </CommandList>
     </CommandDialog>
+  );
+}
+
+const workspaces = ['Music', 'Shows', 'System'] as const;
+const studioSections = {
+  Music: ['selection', 'library', 'stems'],
+  Shows: ['tts', 'behaviour'],
+  System: ['theme', 'listeners', 'llm', 'search', 'broadcast', 'backup', 'archives'],
+};
+
+function StudioBar({ pathname, adminFetch, navidromeOk, musicStarved, find, signOut, classic }: {
+  navidromeOk: boolean; musicStarved: boolean;
+  pathname: string | null; adminFetch: AdminFetch; find: () => void; signOut: () => void; classic: () => void;
+}) {
+  const { timezone, locale, buddy } = useBoothStatus(adminFetch, navidromeOk, musicStarved);
+  const section = useSearchParams().get('section') ?? '';
+  const current = (pathname === '/admin/settings' && workspaces.find(w => studioSections[w].includes(section)))
+    || workspaceFor(pathname?.split('/')[2] ?? '');
+  return (
+    <header className="admin-top">
+      <Link className="admin-brand" href="/admin/dash">
+        <AudioWaveform size={27} strokeWidth={2.5} aria-hidden />SUB/WAVE
+      </Link>
+      <nav aria-label="Studio">
+        <Link href="/admin/dash" aria-current={current === 'Live' ? 'page' : undefined}>Live</Link>
+        {workspaces.map(w => (
+          <DropdownMenu key={w} modal={false}>
+            <DropdownMenuTrigger aria-current={current === w ? 'page' : undefined}>
+              {w}<ChevronDown size={13} aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="admin-nav-list">
+              {NAV_SECTIONS.flatMap(s => s.items).filter(i => workspaceFor(i.id) === w).map(item => (
+                <DropdownMenuGroup key={item.id}>
+                  <DropdownMenuItem asChild>
+                    <Link href={item.href}><item.icon aria-hidden />{studioLabels[item.id] ?? item.label}</Link>
+                  </DropdownMenuItem>
+                  {item.children?.filter(c => !c.tab).map(c => (
+                    <DropdownMenuItem key={c.href} asChild>
+                      <Link href={c.href}><c.icon aria-hidden />{c.label}</Link>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuGroup>
+              ))}
+              <DropdownMenuGroup className="mt-1 border-t border-separator-strong pt-1">
+                {SECTIONS.filter(s => studioSections[w].includes(s.id)).map(s => (
+                  <DropdownMenuItem key={s.id} asChild>
+                    <Link href={settingsHref(s.id)}><s.icon aria-hidden />{s.label}</Link>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ))}
+      </nav>
+      <div className="admin-clock"><StationClock tz={timezone} locale={locale} /></div>
+      <div className="admin-actions">
+        <div className="admin-station"><StationSwitcher adminFetch={adminFetch} /></div>
+        <button className="admin-find" type="button" onClick={find} aria-label="Find tools" title="Find tools (Ctrl or ⌘ K)">
+          <Search size={16} aria-hidden /><span>Find tools</span>
+        </button>
+        <ThemeSwitcher variant="admin" studio />
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger aria-label="Console menu"><Menu size={19} aria-hidden /></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="admin-nav-list">
+            <DropdownMenuItem asChild><Link href="/listen" target="_blank" rel="noopener noreferrer"><Headphones />Listen in browser</Link></DropdownMenuItem>
+            <DropdownMenuItem asChild><Link href="/admin/stations"><Radio />Stations</Link></DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/admin/doctor">
+                {pathname === '/admin/doctor' ? <Activity /> : <BoothBuddy mood={buddy.mood} size={18} />}
+                DJ Doc · {buddy.note}
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild><Link href="/admin/stats"><BarChart3 />Audience and stats</Link></DropdownMenuItem>
+            {[...APP_LINKS, ...FOOTER_LINKS].map(a => (
+              <DropdownMenuItem key={a.href} asChild><a href={a.href} target="_blank" rel="noopener noreferrer"><a.icon />{a.label}</a></DropdownMenuItem>
+            ))}
+            <DropdownMenuItem asChild><a href="https://ko-fi.com/pklair" target="_blank" rel="noopener noreferrer"><Coffee />Buy me a coffee</a></DropdownMenuItem>
+            <DropdownMenuItem onSelect={classic}><Monitor />Use classic console</DropdownMenuItem>
+            <DropdownMenuItem onSelect={signOut}><LogOut />Sign out</DropdownMenuItem>
+            <div className="px-2 py-1 text-xs text-muted">SUB/WAVE {process.env.NEXT_PUBLIC_APP_VERSION}</div>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </header>
   );
 }
 
@@ -706,18 +846,7 @@ function CollapsibleNavItem({
   );
 }
 
-function TopBar({
-  pathname,
-  adminFetch,
-  navidromeOk,
-  musicStarved,
-}: {
-  pathname: string | null;
-  adminFetch: AdminFetch;
-  navidromeOk: boolean;
-  musicStarved: boolean;
-}) {
-  const { section, page } = resolveCrumb(pathname);
+function useBoothStatus(adminFetch: AdminFetch, navidromeOk: boolean, musicStarved: boolean) {
   const { nowPlaying, listeners, timezone, locale, streamOnline, session } = useStationFeed();
   // DJ Doc's badge reads the station live (an operator surface, so no listener
   // buffer on the talking window) plus the last check's headline.
@@ -730,6 +859,22 @@ function TopBar({
     talking,
     summary: summaryQuery.data ?? null,
   });
+  return { nowPlaying, listeners, timezone, locale, buddy };
+}
+
+function TopBar({
+  pathname,
+  adminFetch,
+  navidromeOk,
+  musicStarved,
+}: {
+  pathname: string | null;
+  adminFetch: AdminFetch;
+  navidromeOk: boolean;
+  musicStarved: boolean;
+}) {
+  const { section, page } = resolveCrumb(pathname);
+  const { nowPlaying, listeners, timezone, locale, buddy } = useBoothStatus(adminFetch, navidromeOk, musicStarved);
   // On the doctor page the page's own buddy is DJ Doc; one is enough.
   const onDoctorPage = !!pathname?.startsWith('/admin/doctor');
   const onAir = !!nowPlaying?.title;
@@ -917,7 +1062,7 @@ function StationClock({ tz, locale }: { tz: string | null; locale: Parameters<ty
   );
 }
 
-function SignedOutHeader() {
+function SignedOutHeader({ studio }: { studio: boolean }) {
   return (
     <header className="flex items-center gap-3 border-b border-ink bg-[var(--card-bg)] px-4 py-2.5 sm:px-7">
       <span className="text-[13px] font-extrabold tracking-[0.1em] text-ink uppercase">
@@ -925,7 +1070,7 @@ function SignedOutHeader() {
       </span>
       <span className="caption text-muted">· admin</span>
       <span className="ml-auto flex items-center gap-3">
-        <ThemeSwitcher variant="admin" />
+        <ThemeSwitcher variant="admin" studio={studio} />
         <Link
           href="/listen"
           target="_blank"

@@ -166,6 +166,8 @@ function ClockOption({ zone, active, label, detail, onPick }: ClockOptionProps) 
 export interface ThemeSwitcherProps {
   /** Trigger button text styling, so it picks up the right cluster's font. */
   variant?: 'player' | 'admin';
+  /** Studio has its own dark default, independent of the station. */
+  studio?: boolean;
   /** Extra classes for the trigger, e.g. a skin's alignment nudge. */
   className?: string;
 }
@@ -174,7 +176,7 @@ export interface ThemeSwitcherProps {
 // persist in localStorage and beat the station-wide defaults until reset. Modal rather than a dropdown so it reads the
 // same on every skin — an anchored popover collided with each skin's own chrome.
 // Renders nothing while the registry is loading or empty.
-export default function ThemeSwitcher({ variant = 'player', className }: ThemeSwitcherProps) {
+export default function ThemeSwitcher({ variant = 'player', studio = false, className }: ThemeSwitcherProps) {
   const ctx = useThemeSwitcher();
   // Skin selection only exists inside a PlayerShell; the admin variant gets null
   // and hides the section, as does a build shipping a single skin.
@@ -228,7 +230,8 @@ export default function ThemeSwitcher({ variant = 'player', className }: ThemeSw
 
   if (!ctx || ctx.themes.length === 0) return null;
 
-  const { themes, stationActiveId, overrideId, effectiveId } = ctx;
+  const { themes, stationActiveId, overrideId } = ctx;
+  const effectiveId = studio ? overrideId : ctx.effectiveId;
   const shownTheme = themes.find(t => t.id === peekTheme) ?? themes.find(t => t.id === effectiveId);
   const shownSkin = skinCtx?.skins.find(s => s.id === peekSkin)
     ?? skinCtx?.skins.find(s => s.id === skinCtx.effectiveId);
@@ -297,12 +300,12 @@ export default function ThemeSwitcher({ variant = 'player', className }: ThemeSw
                 label="Theme"
                 overridden={!!overrideId}
                 stationName={
-                  stationActiveId
+                  !studio && stationActiveId
                     ? (themes.find(t => t.id === stationActiveId)?.name ?? stationActiveId)
                     : null
                 }
-                resetLabel="Use station default"
-                followingLabel="Station default"
+                resetLabel={studio ? 'Use studio dark' : 'Use station default'}
+                followingLabel={studio ? 'Studio dark' : 'Station default'}
                 onReset={() => ctx.setOverride(null)}
               />
               {/* One row: the tiles widen to fill it, then hold at a square and

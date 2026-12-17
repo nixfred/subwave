@@ -4,7 +4,8 @@ import type { ChangeEvent } from 'react';
 import { settingsForm } from './settings/form-state';
 import { atPath, samePath, sameForm, countLeafDiffs, dirtyPaths, restorePaths, ownsErrorPath, mergePatchErrors, unsavedAnywhere } from './settings/form-diff';
 import { archivesSavePayload, dangerSavePayload, stemsSavePayload } from './settings/save-payload';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { StudioMode } from './studio';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { notify, errorMessage } from '../../lib/notify';
 import { useAdminAuth } from '../../lib/adminAuth';
@@ -120,6 +121,7 @@ const AAC_BITRATES = SETTINGS_AAC_BITRATES;
 const JUMP_MAX_FRAMES = 60;
 
 export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) {
+  const studio = useContext(StudioMode);
   // Hosted: the box agent owns max listeners (no editable field, and no number:
   // the listener and bitrate ceilings are guards for the box's shared port,
   // not published plan limits, so no copy presents them as one). The
@@ -483,7 +485,21 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
   }), [saveSlot, reportDirty, advOpen, activeSection]);
 
   return (
-    <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
+    <div className={cn('grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-[240px_minmax(0,1fr)]', studio && 'admin-settings')}>
+      {studio && (
+        <div className="lg:hidden">
+          <Select value={activeSection} onValueChange={value => setActiveSection(value as SectionId)}>
+            <SelectTrigger aria-label="Settings section" className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {sections.map(s => (
+                <SelectItem key={s.id} value={s.id}>
+                  {s.label}{dirtyPaths(form, baseline, s.formKeys).length > 0 || (s.id === activeSection && hasLocalDirty) ? ' (unsaved)' : ''}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       <aside className="grid min-w-0 gap-3.5 lg:sticky lg:top-6">
         {SECTION_GROUPS.map(group => (
           <div key={group} className="grid gap-1">
@@ -500,6 +516,8 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
               return (
                 <button
                   key={s.id}
+                  aria-current={isActive ? 'page' : undefined}
+                  title={s.hint}
                   onClick={() => setActiveSection(s.id)}
                   className={cn(
                     'flex cursor-pointer items-center gap-2.5 border border-ink px-3 py-2.5 text-left font-[inherit] transition-colors',
@@ -529,7 +547,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         ))}
       </aside>
 
-      <div className="grid min-w-0 grid-cols-1 gap-4">
+      <div className="admin-settings-editor grid min-w-0 grid-cols-1 gap-4">
         <SettingsSearch onJump={jumpTo} sections={sections} />
         {err && <ErrorState error={err} onRetry={refresh} />}
         {pendingRestart && (
@@ -577,6 +595,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
         )}
 
         <SectionChromeProvider value={chrome}>
+        <div key={activeSection} className={studio ? 'admin-setting-list' : 'contents'}>
         {data && form && (() => {
           const updateForm: FormUpdater = (updater) =>
             setForm(prev => (prev ? updater(prev) : prev));
@@ -1984,6 +2003,7 @@ export default function SettingsPanel({ hosted = false }: { hosted?: boolean }) 
             />
           </>
         )}
+        </div>
         </SectionChromeProvider>
       </div>
 

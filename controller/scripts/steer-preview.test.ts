@@ -313,6 +313,19 @@ test('a takeover ending with the start gets no introduction, and no model call i
   assert.equal(linkCalls, 0);
 });
 
+test('a small rotation inside the soft lookback still offers tracks outside the hard guard and queue', async () => {
+  const q = Object.create(queue, {
+    // Only the two queued songs look fresh. One is queued under a different id.
+    recentlyPlayed: { value: () => ({ ids: new Set(['s0', 's1', 's2', 's5', 's6', 's7']), keys: new Set() }) },
+    recentlyPlayedByCount: { value: () => ({ ids: new Set(['s0']), keys: new Set(['track 1|artist 1']) }) },
+    current: { value: { track: songs[2] } },
+    upcoming: { value: [{ track: songs[3] }, { track: { ...songs[4], id: 'another-copy' } }] },
+  });
+  const result = await pickViaPool(q, { dominantMood: null, activeShow: null }, null, null, { preview: { steer: steer(), count: 5 } });
+  assert.equal(modelCalls, 1);
+  assert.deepEqual(result.picks.map((s: { id: string }) => s.id).sort(), ['s5', 's6', 's7']);
+});
+
 test('a track from a remembered list that has aired since is not queued again', async () => {
   const preview = await call('POST', '/steer/preview', { prompt: 'more upbeat pop', minutes: 60 });
   const airedId = preview.body.picks[0].id;

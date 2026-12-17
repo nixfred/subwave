@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { cookies } from 'next/headers';
 import AdminShell from '../../components/admin/AdminShell';
+import './studio.css';
 
 export const metadata: Metadata = {
   title: 'Admin',
@@ -15,5 +16,6 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   // hydration flash); the Sidebar component writes this cookie on toggle.
   const cookieStore = await cookies();
   const defaultOpen = cookieStore.get('sidebar_state')?.value !== 'false';
-  return <AdminShell defaultOpen={defaultOpen}>{children}</AdminShell>;
+  const classic = cookieStore.get('subwave_console')?.value === 'classic';
+  return <AdminShell defaultOpen={defaultOpen} classic={classic}>{children}</AdminShell>;
 }

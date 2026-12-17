@@ -19,6 +19,7 @@ import {
   type Theme,
 } from '@/lib/theme';
 import { pollWhileVisible } from '@/lib/poll';
+import { usePathname } from 'next/navigation';
 // The theme registry belongs to *this* deployment, so it always goes through the
 // same-origin default client, never a showcase station's origin.
 import { defaultStationClient } from '@/lib/stationClient';
@@ -64,9 +65,16 @@ export function useThemeSwitcher(): ThemeContextValue | null {
 
 // The pre-paint script applies cached appearance. Polling updates the station theme and resolves listener overrides.
 export default function ThemeProvider({ children }: { children?: ReactNode }) {
+  const admin = usePathname()?.startsWith('/admin/') ?? false;
+  // Keep the two storage scopes and pending registry reads isolated on navigation.
+  return <ThemeRegistry key={admin ? 'admin' : 'player'} admin={admin}>{children}</ThemeRegistry>;
+}
+
+function ThemeRegistry({ children, admin }: { children?: ReactNode; admin: boolean }) {
   const [themes, setThemes] = useState<Theme[]>([]);
   const [stationActiveId, setStationActiveId] = useState<string | null>(null);
   const [overrideId, setOverrideIdState] = useState<string | null>(null);
+  const overrideRef = useRef<string | null>(null);
   // Provenance rides the same poll as the palette, so "why is this the theme on
   // screen" can't fall out of step with the paint.
   const [activeSource, setActiveSource] = useState<ThemeContextValue['activeSource']>(null);
@@ -76,23 +84,23 @@ export default function ThemeProvider({ children }: { children?: ReactNode }) {
   // localStorage is only safe to touch in an effect, so SSR renders cleanly. The
   // pre-paint <script> already painted, so the one-tick lag is invisible.
   useEffect(() => {
-    setOverrideIdState(loadThemeOverride());
-  }, []);
+    const override = loadThemeOverride(admin);
+    overrideRef.current = override;
+    setOverrideIdState(override);
+  }, [admin]);
 
   // Refs so the polling loop resolves the effective appearance without
   // re-creating itself on every state change.
   const themesRef = useRef<Theme[]>(themes);
-  const overrideRef = useRef<string | null>(overrideId);
   themesRef.current = themes;
-  overrideRef.current = overrideId;
 
   // The single place appearance reaches the DOM.
   const applyEffective = useCallback(
     (registry: Theme[], stationId: string | null, override: string | null) => {
       const resolved = resolveAppearance(registry, stationId, override);
-      if (applyAppearance(resolved)) cacheAppearance(resolved);
+      if (applyAppearance(resolved) && !admin) cacheAppearance(resolved);
     },
-    [],
+    [admin],
   );
 
   // Set once the provider is torn down, so a fetch that lands afterwards
@@ -128,12 +136,12 @@ export default function ThemeProvider({ children }: { children?: ReactNode }) {
   // Applies without waiting for the next poll.
   const setOverride = useCallback(
     (id: string | null) => {
-      saveThemeOverride(id);
+      saveThemeOverride(id, admin);
       overrideRef.current = id;
       setOverrideIdState(id);
       applyEffective(themesRef.current, stationActiveId, id);
     },
-    [applyEffective, stationActiveId],
+    [admin, applyEffective, stationActiveId],
   );
 
   // The theme actually painted, read through resolveAppearance itself so

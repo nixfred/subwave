@@ -238,7 +238,7 @@ async function tracksFromAlbums(albums: { id: string }[], perAlbum: number, max:
   return out;
 }
 
-async function buildCandidates(mood: string | null | undefined, recentIds: Set<string>, recentKeys: Set<string>, recentArtistRoots: Set<string>, recentAlbums: Set<string>, currentTrack: Candidate | null, rankTarget: { bpm: number | null; key: string | null } | null = null, audioWaypoint: number[] | null = null, showFilter: ShowFilter = null, hardRecentIds: Set<string> = new Set(), hardRecentKeys: Set<string> = new Set(), playlistPool: PlaylistPool | null = null, playlistStrict = false, blockedArtists: Set<string> = new Set(), strictGenreResolution: StrictGenreResolution = { genres: [], warnings: [] }, lengthLimits: { minTrackSec: number | null; maxTrackSec: number | null } = { minTrackSec: null, maxTrackSec: null }, exhaustiveRotation = false, excludedIds: Set<string> | null = null, episodeSource: ArtistEpisodeSource | null = null, hasPlaylistAnchor = false) {
+async function buildCandidates(mood: string | null | undefined, recentIds: Set<string>, recentKeys: Set<string>, recentArtistRoots: Set<string>, recentAlbums: Set<string>, currentTrack: Candidate | null, rankTarget: { bpm: number | null; key: string | null } | null = null, audioWaypoint: number[] | null = null, showFilter: ShowFilter = null, hardRecentIds: Set<string> = new Set(), hardRecentKeys: Set<string> = new Set(), playlistPool: PlaylistPool | null = null, playlistStrict = false, blockedArtists: Set<string> = new Set(), strictGenreResolution: StrictGenreResolution = { genres: [], warnings: [] }, lengthLimits: { minTrackSec: number | null; maxTrackSec: number | null } = { minTrackSec: null, maxTrackSec: null }, exhaustiveRotation = false, excludedIds: Set<string> | null = null, episodeSource: ArtistEpisodeSource | null = null, hasPlaylistAnchor = false, steerOpening = false) {
   await library.load();
   const { minTrackSec, maxTrackSec } = lengthLimits;
   // A clean show, applied where each source enters: every never-starve step
@@ -257,6 +257,9 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
   const add = (label: string, items: Candidate[]) => {
     if (!items?.length) return;
     items = clean.pass(applyKnownTrackCeiling(items, maxTrackSec));
+    // A queued track can be the only fresh result. It must not prevent
+    // the fallback below from seeing a genuinely empty opening pool.
+    if (steerOpening) items = items.filter(t => t.id && !hardRecentIds.has(t.id) && !hardRecentKeys.has(trackKey(t)));
     pool.push(...items.map((t) => ({ ...t, _source: label })));
     sources[label] = (sources[label] || 0) + items.length;
   };
@@ -524,8 +527,13 @@ async function buildCandidates(mood: string | null | undefined, recentIds: Set<s
       add('starred', sampleFresh(shuffle(curated), recentIds, 4));
     } catch {}
     try {
-      const random = await subsonic.getRandomSongs({ size: 10 });
+      // In a small rotation every track may be inside the soft lookback.
+      // Let the final recency filter relax it for a steer opening only. It
+      // still enforces the hard window, reserved tracks and show rules.
+      const recover = steerOpening && !pool.length;
+      const random = await subsonic.getRandomSongs({ size: recover ? CANDIDATE_CAP : 10 });
       add('random', sampleFresh(random, recentIds, 4));
+      if (recover && !pool.length) add('random', random);
     } catch {}
     if (!pool.length && listenerStarred.length) {
       add('starred', sampleFresh(shuffle(listenerStarred), recentIds, 4));
@@ -724,6 +732,16 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
   const effN = noRepeat.window;
   // Same history as the agent path: a full rotation's own airings (#1919).
   const { ids: hardRecentIds, keys: hardRecentKeys } = hardRecentFor(noRepeat, queue);
+  const steerOpening = !!preview && !playlistStrict && !episodeSource;
+  if (steerOpening) {
+    // Even a disabled no-repeat window must not put the on-air track or a
+    // queued copy into the operator's opening list. Start checks again.
+    for (const item of [queue.current, ...(queue.upcoming ?? [])]) {
+      const track = item?.track;
+      if (track?.id) hardRecentIds.add(track.id);
+      if (track?.title) hardRecentKeys.add(trackKey(track));
+    }
+  }
   // Pinned anchor resolved to nothing: same warning as the agent path.
   if (activeShow?.playlistIds?.length && !playlistPool) {
     queue.log('picker', `show "${activeShow.name}" pins ${activeShow.playlistIds.length} playlist(s) but none resolved to tracks — anchor ignored${playlistStrict ? ' (STRICT toggle has no effect)' : ''}. Stale playlist id (deleted/recreated in Navidrome?) or a Navidrome error; re-select the playlists in the show editor.`);
@@ -735,7 +753,7 @@ export async function pickViaPool(queue, ctx, rankTarget: { bpm: number | null; 
     const key = artistRootKey({ artist });
     if (key) blockedArtists.add(key);
   }
-  const { candidates: rawCandidates, sources, strictInfo, playlistInfo, explicitHeld } = await buildCandidates(ctx.dominantMood, recentIds, recentKeys, recentArtistRoots, recentAlbums, currentTrack, rankTarget, audioWaypoint, showFilter, hardRecentIds, hardRecentKeys, playlistPool, playlistStrict, blockedArtists, strictGenreResolution, { minTrackSec, maxTrackSec }, noRepeat.exhaustive, excludedIds, episodeSource, !!activeShow?.playlistIds?.length);
+  const { candidates: rawCandidates, sources, strictInfo, playlistInfo, explicitHeld } = await buildCandidates(ctx.dominantMood, recentIds, recentKeys, recentArtistRoots, recentAlbums, currentTrack, rankTarget, audioWaypoint, showFilter, hardRecentIds, hardRecentKeys, playlistPool, playlistStrict, blockedArtists, strictGenreResolution, { minTrackSec, maxTrackSec }, noRepeat.exhaustive, excludedIds, episodeSource, !!activeShow?.playlistIds?.length, steerOpening);
 
   // Excluded playlists: hard drop, no never-starve fallback.
   const candidates = excludedIds

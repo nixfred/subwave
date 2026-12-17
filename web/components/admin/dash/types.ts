@@ -47,6 +47,8 @@ export const BANTER_SEGMENT: { type: SegmentType; label: string; icon: LucideIco
   { type: 'banter', label: 'Banter', icon: MessagesSquare };
 
 export interface QueueState {
+  streamIdle?: boolean;
+  musicStarved?: boolean;
   upcoming?: QueueEntry[];
   history?: QueueEntry[];
   /** Human-readable description of the imminent seam, derived by the mixer. */
@@ -75,6 +77,10 @@ export interface DashStatus {
 // status: the figures move slowly and the endpoint is heavier.
 export interface HealthStats {
   llm?: {
+    provider?: string;
+    activeModel?: string;
+    generation?: { status?: string };
+    routedToBackup?: unknown;
     count?: number;
     ok?: number;
     failed?: number;

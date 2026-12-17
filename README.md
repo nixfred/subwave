@@ -90,10 +90,16 @@ self-host: paste one key in the setup wizard or Settings → DJ Brain, from $6/m
 - **Hourly archives (opt-in).** Save every hour as MP3 for later replay.
 - **Scrobbling.** Every spin can report to Last.fm and ListenBrainz, including self-hosted ListenBrainz instances.
 - **DJ Doc.** A built-in station check-up: runs diagnostics across the stack, then has your configured LLM review the findings.
-- **Admin console.** Live status, queue, booth log, personas, shows, skills, playlists, moods, imaging, stations, stats, and a debug view of recent LLM calls.
+- **Admin console.** Open `/admin/dash` for Live, Music, Shows and System. Search tools and settings with Ctrl+K or Cmd+K. The console menu includes **Use classic console**. The layout and colour preferences stay in this browser, independent of the listener theme.
 - **Library Observatory.** A full-screen, data-art map of every tagged track at `/observatory` — placed by genre, lit by energy, with a full dossier per track (BPM, key, mood, embedding fingerprints, and nearest-in-vector-space neighbours). Scales from a few hundred to tens of thousands of tracks.
 - **MCP server.** External agents (Claude Desktop, Cursor, etc.) can request songs and drive the DJ.
 - **Self-hosted.** One `docker compose up -d` on a single Linux host. Optional Cloudflare in front for TLS.
+
+### Running a session
+
+Start on **Live** to check the current track, queue, listener requests and audio status. **Guide the DJ** accepts a playlist or a direction in plain language. Preview asks the configured model for opening tracks without changing the broadcast. Start applies the direction for the chosen duration. For a small library, the preview can consider older plays inside the time window while still excluding the hard repeat window, current track and queue.
+
+**Announcement** lets you review the text before sending it to air. Check the recorded intro warning first. **DJ controls** holds the manual triggers and skip. For external control, connect an authenticated client using **Connections** and its MCP tab. The station continues to run its own schedule when that client disconnects.
 
 ## Why it's built this way
 

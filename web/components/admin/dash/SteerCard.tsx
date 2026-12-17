@@ -65,7 +65,7 @@ class SteerError extends Error {
   }
 }
 
-export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale }) {
+export function SteerCard({ tz, locale, studio }: { tz?: string; locale?: StationLocale; studio?: boolean }) {
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
   const [now, setNow] = useState(() => Date.now());
   const form = useZodForm(steerRequestSchema, EMPTY);
@@ -288,7 +288,7 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
                     className="min-h-9 w-full min-w-0 justify-between text-[12px]"
                     label={(
                       <span className="min-w-0 flex-1 truncate text-left">
-                        {playlistName(field.value) ?? (playlistsQuery.isError ? 'playlists unavailable' : 'No playlist — steer by direction only')}
+                        {playlistName(field.value) ?? (playlistsQuery.isError ? 'playlists unavailable' : studio ? 'No playlist' : 'No playlist — steer by direction only')}
                       </span>
                     )}
                     options={[
@@ -299,9 +299,9 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
                   />
                 )}
               />
-              <span className="text-[10px] text-muted">
+              {(!studio || hasPlaylist) && <span className="text-[10px] text-muted">
                 plays only this list, no repeats until it runs through
-              </span>
+              </span>}
             </div>
             <div className="grid gap-1">
               <TextareaField
@@ -313,7 +313,7 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
                 placeholder="more upbeat 2020s pop, and keep the talk short"
               />
               <div className="flex justify-between gap-3 text-[10px] text-muted">
-                <span>nudges picks and talk; can't add music</span>
+                <span>{studio ? 'Uses music in your library' : "nudges picks and talk; can't add music"}</span>
                 <span className="mono-num whitespace-nowrap">{promptLength} / {STEER_PROMPT_MAX}</span>
               </div>
             </div>
@@ -389,11 +389,11 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
               control={form.control}
               name="introduce"
               label="Introduce on air"
-              description="the host flags the change before the first track"
+              description={studio ? 'DJ speaks before the first track' : 'the host flags the change before the first track'}
             />
           </div>
           {preview && preview.picks.length > 0 && (
-            <div className={cn('grid gap-0.5 border px-2.5 py-2 text-[11px]', shown === 'stale' ? 'border-ink/15 text-muted line-through' : 'border-ink/30 text-ink')}>
+            <div className={cn('grid gap-0.5 border px-2.5 py-2 text-[11px]', studio && 'admin-preview-list', shown === 'stale' ? 'border-ink/15 text-muted line-through' : 'border-ink/30 text-ink')}>
               <span className="text-[10px] text-muted no-underline">opening tracks</span>
               {preview.picks.map((t, i) => (
                 <span key={t.id} className={cn('truncate', shown === 'valid' && i >= preview.fit && 'text-muted')}>
@@ -422,10 +422,11 @@ export function SteerCard({ tz, locale }: { tz?: string; locale?: StationLocale 
             >
               {previewMutation.isPending
                 ? 'working it out…'
+                : studio ? 'Preview'
                 : shown === 'resized' ? 'Preview (no model call)' : 'Preview (one model call)'}
             </Btn>
             <Btn tone="accent" sm disabled={busy || !form.formState.isValid} onClick={start}>
-              {startMutation.isPending ? 'starting…' : 'Start steer →'}
+              {startMutation.isPending ? 'starting…' : studio ? 'Start' : 'Start steer →'}
             </Btn>
           </div>
           <div className="text-[10px] text-muted">

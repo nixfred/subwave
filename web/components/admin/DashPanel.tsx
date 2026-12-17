@@ -1,6 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useContext, useState } from 'react';
+import { StudioMode, isProtected } from './studio';
+import LiveStudio from './dash/LiveStudio';
+import { useSettingsQuery } from './settings/queries';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAdminAuth } from '../../lib/adminAuth';
 import { useAdminMutation, useAdminQuery } from '../../lib/admin-query';
@@ -111,6 +114,8 @@ const STICKY_TH =
   'sticky top-0 z-[1] bg-[var(--card-bg)] shadow-[inset_0_-1px_0_var(--separator-strong)]';
 
 export default function DashPanel() {
+  const studio = useContext(StudioMode);
+  const [review, setReview] = useState<string | null>(null);
   const { adminFetch, needsAuth, hydrated } = useAdminAuth();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
@@ -131,6 +136,10 @@ export default function DashPanel() {
   const [revealIps, setRevealIps] = useState(false);
 
   const ready = hydrated && !needsAuth;
+  const config = useSettingsQuery<{
+    values?: { djBehaviour?: { protectedIntroAlbums?: string[] }; llm?: { ollamaUrl?: string } };
+  }>({ adminFetch, enabled: studio && ready, refetchOnMount: 'always' });
+  const protectedAlbums = config.data?.values?.djBehaviour?.protectedIntroAlbums;
   const statusQuery = useAdminQuery<DashStatus>({
     key: dashKeys.status(), adminFetch, enabled: ready, staleTime: 0,
     refetchInterval: () => 3_000,
@@ -252,7 +261,8 @@ export default function DashPanel() {
   const onSaySubmit = (message: PromptInputMessage) => {
     const text = message.text.trim();
     if (!text || busy) return;
-    void sendVoice(text);
+    if (studio) setReview(text);
+    else void sendVoice(text);
   };
 
   // The Skip dialog (dash/never-play): one button for a skip, a never-play
@@ -525,476 +535,541 @@ export default function DashPanel() {
       ? String((status.dj as { name?: unknown }).name ?? '—')
       : '—';
 
-  return (
-    <div className="grid gap-4">
-      <StationHeader
-        metrics={healthMetrics}
-        np={np}
-        djName={djName}
-        showName={showName}
-        weatherText={weatherText}
-        pickerBusy={!!q.pickerBusy}
-        busy={busy}
-        onSkip={openSkip}
-        fileFormat={fileFormat}
-      />
+  const headerPanel = (
+    <StationHeader
+      metrics={healthMetrics}
+      np={np}
+      djName={djName}
+      showName={showName}
+      weatherText={weatherText}
+      pickerBusy={!!q.pickerBusy}
+      busy={busy}
+      onSkip={openSkip}
+      fileFormat={fileFormat}
+    />
+  );
 
-      {err && <ErrorState error={err} />}
-
-      <div className="stack-mobile grid grid-cols-[1.4fr_1fr] gap-4">
-        <div className="grid grid-rows-[auto_1fr] gap-4">
-          <Card
-            title="Queue"
-            sub={`${upcoming.length} upcoming`}
-            right={
-              <span
-                title={nextTransitionHint}
-                className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase"
+  const queuePanel = (
+    <Card
+      title={studio ? 'Up next' : 'Queue'}
+      sub={`${upcoming.length} upcoming`}
+      right={
+        <span
+          title={nextTransitionHint}
+          className="text-[9px] font-bold tracking-[0.18em] text-muted uppercase"
+        >
+          Next transition: <span className="text-ink">{nextTransition}</span>
+        </span>
+      }
+      bodyClass="px-3.5 py-1.5"
+    >
+      <Queue className="rounded-none border-0 bg-transparent p-0 shadow-none">
+        {upcoming.length === 0 ? (
+          <div className="py-1 text-muted italic">queue empty, auto-playlist fallback</div>
+        ) : (
+          // --queue-max-h lifts the vendored max-h-40 so all 8 rows show.
+          <QueueList className="mt-0 -mb-0 [--queue-max-h:26rem]">
+            {(studio ? upcoming : upcoming.slice(0, 8)).map((t, i) => (
+              <QueueItem
+                key={`${t.subsonic_id ?? ''}:${i}`}
+                className="rounded-none border-b border-dashed border-separator-strong px-1.5 py-1.5 last:border-b-0 hover:bg-[var(--overlay)]"
               >
-                Next transition: <span className="text-ink">{nextTransition}</span>
-              </span>
-            }
-            bodyClass="px-3.5 py-1.5"
-          >
-            <Queue className="rounded-none border-0 bg-transparent p-0 shadow-none">
-              {upcoming.length === 0 ? (
-                <div className="py-1 text-muted italic">queue empty, auto-playlist fallback</div>
-              ) : (
-                // --queue-max-h lifts the vendored max-h-40 so all 8 rows show.
-                <QueueList className="mt-0 -mb-0 [--queue-max-h:26rem]">
-                  {upcoming.slice(0, 8).map((t, i) => (
-                    <QueueItem
-                      key={`${t.subsonic_id ?? ''}:${i}`}
-                      className="rounded-none border-b border-dashed border-separator-strong px-1.5 py-1.5 last:border-b-0 hover:bg-[var(--overlay)]"
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <QueueItemIndicator
-                          className={cn(
-                            'mt-0 rounded-none',
-                            t.requestedBy
-                              ? 'border-vermilion bg-vermilion'
-                              : 'border-ink/40 bg-transparent',
-                          )}
-                        />
-                        <span className="mono-num text-[10px] text-muted">
-                          {(i + 1).toString().padStart(2, '0')}
-                        </span>
-                        <QueueItemContent className="text-[12px] text-ink">
-                          {t.title} <span className="text-muted">— {t.artist}</span>
-                        </QueueItemContent>
-                        {/* stemSeam belongs to the successor track. */}
-                        {t.stemSeam ? (
-                          <span
-                            title="Arrives via a rendered blend mixed from cached stems"
-                            className="shrink-0 text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-vermilion/80 uppercase"
-                          >
-                            Stem blend
-                          </span>
-                        ) : null}
-                        {t.block && upcoming.findIndex(u => u.block?.id === t.block!.id) === i ? (
-                          <span className="flex shrink-0 items-center gap-1.5">
-                            <span
-                              title={`Queued as one block: ${t.block.label}`}
-                              className="text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-ink/70 uppercase"
-                            >
-                              {t.block.label} · {t.block.index}/{t.block.size}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => cancelBlock({ id: t.block!.id, label: t.block!.label })}
-                              disabled={busy === `block:${t.block.id}`}
-                              title="Cancel the rest of this block"
-                              className="text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-muted uppercase hover:text-vermilion disabled:opacity-50"
-                            >
-                              cancel the rest
-                            </button>
-                          </span>
-                        ) : null}
-                        {typeof t.subsonic_id === 'string' && steerQueued.has(t.subsonic_id) ? (
-                          <span
-                            title="One of the steer's opening tracks. Only you see this; listeners see an ordinary pick."
-                            className="shrink-0 text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-ink/70 uppercase"
-                          >
-                            steer
-                          </span>
-                        ) : null}
-                        <QueueHeldBadge sent={t.sent} />
-                        <span
-                          title={t.airsAt ? 'Forecast start, from the lengths queued ahead' : undefined}
-                          className="mono-num text-[10px] whitespace-nowrap text-muted"
-                        >
-                          {[
-                            t.airsAt ? fmtClockMinute(t.airsAt, tz, locale) : '',
-                            typeof t.duration === 'number' ? fmtTime(t.duration) : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                        {typeof t.subsonic_id === 'string' && t.subsonic_id ? (
-                          <QueueItemActions className="opacity-100">
-                            <QueueItemAction
-                              onClick={() => cancelQueued(t)}
-                              disabled={busy === `cancel:${t.subsonic_id}`}
-                              title="Remove from queue"
-                              aria-label={`Remove ${t.title || 'track'} from queue`}
-                              className="size-5 rounded-none text-muted hover:bg-vermilion/10 hover:text-vermilion"
-                            >
-                              <X className="h-3 w-3" />
-                            </QueueItemAction>
-                          </QueueItemActions>
-                        ) : null}
-                      </div>
-                      {t.requestedBy ? (
-                        <QueueItemDescription className="ml-10 text-[9px] font-bold tracking-[0.2em] text-vermilion uppercase">
-                          ↳ {t.requestedBy}
-                        </QueueItemDescription>
-                      ) : null}
-                    </QueueItem>
-                  ))}
-                </QueueList>
-              )}
-
-              {history.length > 0 && (
-                <QueueSection defaultOpen={false} className="border-t border-separator-strong">
-                  <QueueSectionTrigger className="min-h-9 rounded-none bg-transparent px-1.5 py-2 text-[9px] font-bold tracking-[0.2em] text-muted uppercase hover:bg-[var(--overlay)] hover:text-ink sm:min-h-0">
-                    <QueueSectionLabel
-                      count={history.length}
-                      label="recently played"
-                      className="[&_svg]:size-3"
-                    />
-                  </QueueSectionTrigger>
-                  <QueueSectionContent>
-                    <QueueList className="mt-0">
-                      {history.slice(0, 8).map((t, i) => (
-                        <QueueItem
-                          key={`${t.subsonic_id ?? ''}:${t.t ?? ''}:${i}`}
-                          className="rounded-none px-1.5 py-1 hover:bg-[var(--overlay)]"
-                        >
-                          <div className="flex items-center gap-2.5">
-                            <QueueItemIndicator completed className="mt-0 rounded-none" />
-                            <QueueItemContent completed className="text-[12px] no-underline">
-                              {t.title} <span className="text-muted">— {t.artist}</span>
-                            </QueueItemContent>
-                            <span className="mono-num text-[10px] whitespace-nowrap text-muted">
-                              {fmtClock(t.t, tz, locale)}
-                            </span>
-                          </div>
-                        </QueueItem>
-                      ))}
-                    </QueueList>
-                  </QueueSectionContent>
-                </QueueSection>
-              )}
-            </Queue>
-          </Card>
-
-          <Card
-            title="Booth log"
-            sub={`${booth.length} session turns${tz ? ` · times in ${tz}` : ''}`}
-            className="flex min-h-0 flex-col"
-            bodyClass="flex flex-1 flex-col min-h-0"
-          >
-            {booth.length === 0 ? (
-              <div className="text-muted italic">no session turns yet</div>
-            ) : (
-              <div className="relative min-h-[220px] flex-1">
-                <div className="absolute inset-0">
-                  <div
-                    className="h-full overflow-y-auto"
-                    role="log"
-                    aria-live="polite"
-                  >
-                    <div className="flex flex-col gap-2 pr-2">
-                      {boothNewestFirst.map(({ turn, i }) => (
-                        <Message
-                          key={turnKey(turn, i)}
-                          from="assistant"
-                          className="max-w-full gap-0.5"
-                        >
-                          <MessageContent className="gap-0.5 text-[11px] leading-relaxed">
-                            <div className="flex flex-wrap items-baseline gap-2">
-                              <span className="mono-num text-[10px] text-muted">
-                                {fmtClock(turn.t, tz, locale)}
-                              </span>
-                              <span
-                                className={cn(
-                                  'border px-1 py-px text-[8px] font-bold tracking-[0.18em] uppercase',
-                                  classTone(turnClass(turn)) === 'accent'
-                                    ? 'border-vermilion text-vermilion'
-                                    : 'border-separator-strong text-muted',
-                                )}
-                              >
-                                {turn.kind}
-                              </span>
-                            </div>
-                            <BoothTurnText turn={turn} />
-                          </MessageContent>
-                        </Message>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-          </Card>
-        </div>
-
-        <div className="grid gap-4">
-          <Card title="Manual voice DJ" sub="speak now">
-            <div className="mb-2.5 flex items-center gap-1.5">
-              <div className="min-w-0 flex-1">
-                <Suggestions className="gap-1.5">
-                  {saySuggestions.map(s => (
-                    <Suggestion
-                      key={s}
-                      suggestion={s}
-                      onClick={text => {
-                        setSayText(text);
-                        setSayMode('styled');
-                      }}
-                      // min-h-9 is a thumb-sized target on a phone.
-                      className="h-auto min-h-9 rounded-none border-separator-strong px-3 py-[3px] text-[9px] font-medium tracking-[0.04em] text-muted normal-case hover:bg-[var(--overlay)] hover:text-ink sm:min-h-0 sm:px-2"
-                    />
-                  ))}
-                </Suggestions>
-              </div>
-              <button
-                type="button"
-                onClick={refreshSuggestions}
-                disabled={refreshSuggestionsMutation.isPending}
-                title="New prompts — written by the station LLM for right now"
-                aria-label="Generate new prompts"
-                className="shrink-0 border border-separator-strong p-3 text-muted transition-colors hover:bg-[var(--overlay)] hover:text-ink disabled:pointer-events-none disabled:opacity-60 sm:p-[5px]"
-              >
-                <RefreshCw className={cn('h-3 w-3', refreshSuggestionsMutation.isPending && 'animate-spin')} />
-              </button>
-            </div>
-            <PromptInput onSubmit={onSaySubmit}>
-              <PromptInputBody>
-                <PromptInputTextarea
-                  className="min-h-[88px] text-[13px]"
-                  value={sayText}
-                  onChange={e => setSayText(e.target.value)}
-                  maxLength={500}
-                  placeholder={
-                    sayMode === 'raw'
-                      ? 'Exact words the DJ will speak, verbatim…'
-                      : 'An instruction or topic. The DJ writes it in persona…'
-                  }
-                />
-              </PromptInputBody>
-              <PromptInputFooter className="flex-col items-stretch gap-2.5">
-                <PromptInputTools className="grid w-full grid-cols-2 items-end gap-3 [&_[role=group]]:w-full [&_[role=group]]:flex-nowrap [&_button]:flex-1 [&_button]:px-2 [&_button]:tracking-normal">
-                  <div className="grid min-w-0 gap-1.5">
-                    <span className="caption">mode</span>
-                    <Seg aria-label="Voice mode" value={sayMode} options={SAY_MODES} onChange={setSayMode} />
-                  </div>
-                  <div className="grid min-w-0 gap-1.5">
-                    <span className="caption">duck</span>
-                    <Seg aria-label="Voice ducking" value={sayKind} options={SAY_KINDS} onChange={setSayKind} />
-                  </div>
-                </PromptInputTools>
-                <PromptInputSubmit
-                  status={sayStatus}
-                  variant="accent"
-                  size="sm"
-                  disabled={!!busy || !sayText.trim()}
-                  className="w-full rounded-none px-3"
-                >
-                  {sayStatus === 'ready' ? 'Send to air →' : undefined}
-                </PromptInputSubmit>
-              </PromptInputFooter>
-            </PromptInput>
-          </Card>
-
-          <Card title="DJ segments" sub="fire on demand">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-              {[...SEGMENTS, ...((status?.activeShow?.guests?.length ?? 0) > 0 ? [BANTER_SEGMENT] : [])].map(s => {
-                const k = `seg:${s.type}`;
-                return (
-                  <SegmentButton
-                    key={s.type}
-                    label={s.label}
-                    icon={s.icon}
-                    busyHere={busy === k}
-                    anyBusy={!!busy}
-                    onFire={() => act(k, '/dj/segment', { type: s.type }, s.label)}
+                <div className="flex items-center gap-2.5">
+                  <QueueItemIndicator
+                    className={cn(
+                      'mt-0 rounded-none',
+                      t.requestedBy
+                        ? 'border-vermilion bg-vermilion'
+                        : 'border-ink/40 bg-transparent',
+                    )}
                   />
-                );
-              })}
-            </div>
-          </Card>
-
-          <TakeoverCard tz={tz} locale={locale} />
-
-          <SteerCard tz={tz} locale={locale} />
-
-          <Card title="Broadcast">
-            <div className="grid gap-2.5">
-              <ToggleRow
-                label="Auto-pick"
-                desc="picks next track when queue runs dry"
-                on={!!q.autoPick}
-                disabled={!!busy || !status}
-                onToggle={() => act('autopick', '/auto-pick', { on: !q.autoPick }, 'auto-pick')}
-              />
-              <ToggleRow
-                label="Auto-link"
-                desc="DJ talks between auto-played tracks"
-                on={!!q.autoLink}
-                disabled={!!busy || !status}
-                onToggle={() => act('autolink', '/dj/auto-link', { on: !q.autoLink }, 'auto-link')}
-              />
-              <div className="flex items-center justify-between border-t border-dashed border-separator-strong pt-2">
-                <div>
-                  <div className="text-[12px] font-bold">Auto-playlist</div>
-                  <div className="text-[10px] text-muted">rebuild liquidsoap fallback</div>
+                  <span className="mono-num text-[10px] text-muted">
+                    {(i + 1).toString().padStart(2, '0')}
+                  </span>
+                  <QueueItemContent className={studio ? 'admin-queue-song text-ink' : 'text-[12px] text-ink'}>
+                    {t.title} <span className="text-muted">{studio ? ' · ' : '— '}{t.artist}</span>
+                    {studio && isProtected(t.album, protectedAlbums) && <span className="admin-intro">Recorded intro</span>}
+                  </QueueItemContent>
+                  {/* stemSeam belongs to the successor track. */}
+                  {t.stemSeam ? (
+                    <span
+                      title="Arrives via a rendered blend mixed from cached stems"
+                      className="shrink-0 text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-vermilion/80 uppercase"
+                    >
+                      Stem blend
+                    </span>
+                  ) : null}
+                  {t.block && upcoming.findIndex(u => u.block?.id === t.block!.id) === i ? (
+                    <span className="flex shrink-0 items-center gap-1.5">
+                      <span
+                        title={`Queued as one block: ${t.block.label}`}
+                        className="text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-ink/70 uppercase"
+                      >
+                        {t.block.label} · {t.block.index}/{t.block.size}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => cancelBlock({ id: t.block!.id, label: t.block!.label })}
+                        disabled={busy === `block:${t.block.id}`}
+                        title="Cancel the rest of this block"
+                        className="text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-muted uppercase hover:text-vermilion disabled:opacity-50"
+                      >
+                        cancel the rest
+                      </button>
+                    </span>
+                  ) : null}
+                  {typeof t.subsonic_id === 'string' && steerQueued.has(t.subsonic_id) ? (
+                    <span
+                      title="One of the steer's opening tracks. Only you see this; listeners see an ordinary pick."
+                      className="shrink-0 text-[8px] font-bold tracking-[0.14em] whitespace-nowrap text-ink/70 uppercase"
+                    >
+                      steer
+                    </span>
+                  ) : null}
+                  <QueueHeldBadge sent={t.sent} />
+                  <span
+                    title={t.airsAt ? 'Forecast start, from the lengths queued ahead' : undefined}
+                    className="mono-num text-[10px] whitespace-nowrap text-muted"
+                  >
+                    {[
+                      t.airsAt ? fmtClockMinute(t.airsAt, tz, locale) : '',
+                      typeof t.duration === 'number' ? fmtTime(t.duration) : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                  {typeof t.subsonic_id === 'string' && t.subsonic_id ? (
+                    <QueueItemActions className="opacity-100">
+                      <QueueItemAction
+                        onClick={() => cancelQueued(t)}
+                        disabled={busy === `cancel:${t.subsonic_id}`}
+                        title="Remove from queue"
+                        aria-label={`Remove ${t.title || 'track'} from queue`}
+                        className="size-5 rounded-none text-muted hover:bg-vermilion/10 hover:text-vermilion"
+                      >
+                        <X className="h-3 w-3" />
+                      </QueueItemAction>
+                    </QueueItemActions>
+                  ) : null}
                 </div>
-                <Btn
-                  sm
-                  disabled={!!busy}
-                  onClick={() =>
-                    act('refresh', '/dj/refresh-playlist', {}, 'auto-playlist refresh')
-                  }
-                >
-                  {busy === 'refresh' ? 'firing…' : 'Refresh'}
-                </Btn>
+                {t.requestedBy ? (
+                  <QueueItemDescription className="ml-10 text-[9px] font-bold tracking-[0.2em] text-vermilion uppercase">
+                    ↳ {t.requestedBy}
+                  </QueueItemDescription>
+                ) : null}
+              </QueueItem>
+            ))}
+          </QueueList>
+        )}
+
+        {history.length > 0 && (
+          <QueueSection defaultOpen={false} className="border-t border-separator-strong">
+            <QueueSectionTrigger className="min-h-9 rounded-none bg-transparent px-1.5 py-2 text-[9px] font-bold tracking-[0.2em] text-muted uppercase hover:bg-[var(--overlay)] hover:text-ink sm:min-h-0">
+              <QueueSectionLabel
+                count={history.length}
+                label="recently played"
+                className="[&_svg]:size-3"
+              />
+            </QueueSectionTrigger>
+            <QueueSectionContent>
+              <QueueList className="mt-0">
+                {history.slice(0, 8).map((t, i) => (
+                  <QueueItem
+                    key={`${t.subsonic_id ?? ''}:${t.t ?? ''}:${i}`}
+                    className="rounded-none px-1.5 py-1 hover:bg-[var(--overlay)]"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <QueueItemIndicator completed className="mt-0 rounded-none" />
+                      <QueueItemContent completed className="text-[12px] no-underline">
+                        {t.title} <span className="text-muted">— {t.artist}</span>
+                      </QueueItemContent>
+                      <span className="mono-num text-[10px] whitespace-nowrap text-muted">
+                        {fmtClock(t.t, tz, locale)}
+                      </span>
+                    </div>
+                  </QueueItem>
+                ))}
+              </QueueList>
+            </QueueSectionContent>
+          </QueueSection>
+        )}
+      </Queue>
+    </Card>
+  );
+
+  const logPanel = (
+    <Card
+      title="Booth log"
+      sub={`${booth.length} session turns${tz ? ` · times in ${tz}` : ''}`}
+      className="flex min-h-0 flex-col"
+      bodyClass="flex flex-1 flex-col min-h-0"
+    >
+      {booth.length === 0 ? (
+        <div className="text-muted italic">no session turns yet</div>
+      ) : (
+        <div className="relative min-h-[220px] flex-1">
+          <div className="absolute inset-0">
+            <div
+              className="h-full overflow-y-auto"
+              role="log"
+              aria-live="polite"
+            >
+              <div className="flex flex-col gap-2 pr-2">
+                {boothNewestFirst.map(({ turn, i }) => (
+                  <Message
+                    key={turnKey(turn, i)}
+                    from="assistant"
+                    className="max-w-full gap-0.5"
+                  >
+                    <MessageContent className="gap-0.5 text-[11px] leading-relaxed">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="mono-num text-[10px] text-muted">
+                          {fmtClock(turn.t, tz, locale)}
+                        </span>
+                        <span
+                          className={cn(
+                            'border px-1 py-px text-[8px] font-bold tracking-[0.18em] uppercase',
+                            classTone(turnClass(turn)) === 'accent'
+                              ? 'border-vermilion text-vermilion'
+                              : 'border-separator-strong text-muted',
+                          )}
+                        >
+                          {turn.kind}
+                        </span>
+                      </div>
+                      <BoothTurnText turn={turn} />
+                    </MessageContent>
+                  </Message>
+                ))}
               </div>
             </div>
-          </Card>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+
+  const voicePanel = (
+    <Card title={studio ? 'Announcement' : 'Manual voice DJ'} sub={studio ? 'Review before airing' : 'speak now'}>
+      <div className="mb-2.5 flex items-center gap-1.5">
+        <div className="min-w-0 flex-1">
+          <Suggestions className="gap-1.5">
+            {saySuggestions.map(s => (
+              <Suggestion
+                key={s}
+                suggestion={s}
+                onClick={text => {
+                  setSayText(text);
+                  setSayMode('styled');
+                }}
+                // min-h-9 is a thumb-sized target on a phone.
+                className="h-auto min-h-9 rounded-none border-separator-strong px-3 py-[3px] text-[9px] font-medium tracking-[0.04em] text-muted normal-case hover:bg-[var(--overlay)] hover:text-ink sm:min-h-0 sm:px-2"
+              />
+            ))}
+          </Suggestions>
+        </div>
+        <button
+          type="button"
+          onClick={refreshSuggestions}
+          disabled={refreshSuggestionsMutation.isPending}
+          title="New prompts — written by the station LLM for right now"
+          aria-label="Generate new prompts"
+          className="shrink-0 border border-separator-strong p-3 text-muted transition-colors hover:bg-[var(--overlay)] hover:text-ink disabled:pointer-events-none disabled:opacity-60 sm:p-[5px]"
+        >
+          <RefreshCw className={cn('h-3 w-3', refreshSuggestionsMutation.isPending && 'animate-spin')} />
+        </button>
+      </div>
+      <PromptInput onSubmit={onSaySubmit}>
+        <PromptInputBody>
+          <PromptInputTextarea
+            className="min-h-[88px] text-[13px]"
+            value={sayText}
+            onChange={e => setSayText(e.target.value)}
+            maxLength={500}
+            placeholder={
+              sayMode === 'raw'
+                ? 'Exact words the DJ will speak, verbatim…'
+                : 'An instruction or topic. The DJ writes it in persona…'
+            }
+          />
+        </PromptInputBody>
+        <PromptInputFooter className="flex-col items-stretch gap-2.5">
+          <PromptInputTools className="grid w-full grid-cols-2 items-end gap-3 [&_[role=group]]:w-full [&_[role=group]]:flex-nowrap [&_button]:flex-1 [&_button]:px-2 [&_button]:tracking-normal">
+            <div className="grid min-w-0 gap-1.5">
+              <span className="caption">mode</span>
+              <Seg aria-label="Voice mode" value={sayMode} options={SAY_MODES} onChange={setSayMode} />
+            </div>
+            <div className="grid min-w-0 gap-1.5">
+              <span className="caption">duck</span>
+              <Seg aria-label="Voice ducking" value={sayKind} options={SAY_KINDS} onChange={setSayKind} />
+            </div>
+          </PromptInputTools>
+          <PromptInputSubmit
+            status={sayStatus}
+            variant="accent"
+            size="sm"
+            disabled={!!busy || !sayText.trim()}
+            className="w-full rounded-none px-3"
+          >
+            {sayStatus === 'ready' ? (studio ? 'Review announcement' : 'Send to air →') : undefined}
+          </PromptInputSubmit>
+        </PromptInputFooter>
+      </PromptInput>
+    </Card>
+  );
+
+  const segmentsPanel = (
+    <Card title="DJ segments" sub="fire on demand">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {[...SEGMENTS, ...((status?.activeShow?.guests?.length ?? 0) > 0 ? [BANTER_SEGMENT] : [])].map(s => {
+          const k = `seg:${s.type}`;
+          return (
+            <SegmentButton
+              key={s.type}
+              label={s.label}
+              icon={s.icon}
+              busyHere={busy === k}
+              anyBusy={!!busy}
+              onFire={() => act(k, '/dj/segment', { type: s.type }, s.label)}
+            />
+          );
+        })}
+      </div>
+    </Card>
+  );
+
+  const takeoverPanel = (
+    <TakeoverCard tz={tz} locale={locale} />
+  );
+
+  const directionPanel = (
+    <SteerCard tz={tz} locale={locale} studio={studio} />
+  );
+
+  const broadcastPanel = (
+    <Card title="Broadcast">
+      <div className="grid gap-2.5">
+        <ToggleRow
+          label="Auto-pick"
+          desc="picks next track when queue runs dry"
+          on={!!q.autoPick}
+          disabled={!!busy || !status}
+          onToggle={() => act('autopick', '/auto-pick', { on: !q.autoPick }, 'auto-pick')}
+        />
+        <ToggleRow
+          label="Auto-link"
+          desc="DJ talks between auto-played tracks"
+          on={!!q.autoLink}
+          disabled={!!busy || !status}
+          onToggle={() => act('autolink', '/dj/auto-link', { on: !q.autoLink }, 'auto-link')}
+        />
+        <div className="flex items-center justify-between border-t border-dashed border-separator-strong pt-2">
+          <div>
+            <div className="text-[12px] font-bold">Auto-playlist</div>
+            <div className="text-[10px] text-muted">rebuild liquidsoap fallback</div>
+          </div>
+          <Btn
+            sm
+            disabled={!!busy}
+            onClick={() =>
+              act('refresh', '/dj/refresh-playlist', {}, 'auto-playlist refresh')
+            }
+          >
+            {busy === 'refresh' ? 'firing…' : 'Refresh'}
+          </Btn>
         </div>
       </div>
+    </Card>
+  );
 
-      <Card
-        title="Listeners"
-        sub={conns ? `${conns.count} connected` : 'live connections'}
-        right={
-          connErr ? (
-            <Pill>unavailable</Pill>
-          ) : conns && conns.connections.length > 0 ? (
-            <Btn sm onClick={() => setRevealIps(v => !v)}>
-              {revealIps ? 'Hide IPs' : 'Show IPs'}
-            </Btn>
-          ) : null
-        }
-      >
-        {!connErr && conns && proxyHint ? (
-          <div className="mb-2 border-l-2 border-separator-strong pl-2 text-[11px] text-muted">
-            {proxyHint}{' '}
-            <a
-              className="underline hover:text-ink"
-              href="https://github.com/perminder-klair/subwave/blob/main/docs/reverse-proxy.md"
-              target="_blank"
-              rel="noreferrer"
-            >
-              reverse-proxy guide
-            </a>
-          </div>
-        ) : null}
-        {!connErr && conns && countryHint ? (
-          <div className="mb-2 border-l-2 border-separator-strong pl-2 text-[11px] text-muted">
-            {countryHint}
-          </div>
-        ) : null}
-        {connErr ? (
-          <div className="text-muted italic">can’t reach Icecast admin: {connErr}</div>
-        ) : !conns ? (
-          <SkeletonText lines={2} />
-        ) : conns.connections.length === 0 ? (
-          <div className="text-muted italic">nobody listening right now</div>
-        ) : (
-          /* Capped like the other admin lists so a busy station's connection
-             list scrolls inside the card. */
-          <ScrollArea className="max-h-[360px]">
-            <table className="w-full text-[12px]">
-              <thead>
-                <tr className="text-left text-[9px] tracking-[0.2em] text-muted uppercase">
-                  <SortableTh
-                    label="IP"
-                    col="ip"
-                    sort={sort}
-                    onSort={setSort}
-                    className={STICKY_TH + ' pr-3'}
-                  />
-                  <SortableTh
-                    label="Country"
-                    col="country"
-                    sort={sort}
-                    onSort={setSort}
-                    className={STICKY_TH + ' pr-3'}
-                  />
-                  <SortableTh
-                    label="Mount"
-                    col="mount"
-                    sort={sort}
-                    onSort={setSort}
-                    className={STICKY_TH + ' hidden pr-3 sm:table-cell'}
-                  />
-                  <SortableTh
-                    label="Connected"
-                    col="connectedSeconds"
-                    sort={sort}
-                    onSort={setSort}
-                    className={STICKY_TH + ' pr-3'}
-                  />
-                  <SortableTh
-                    label="Client"
-                    col="client"
-                    sort={sort}
-                    onSort={setSort}
-                    className={STICKY_TH}
-                  />
+  const audiencePanel = (
+    <Card
+      title="Listeners"
+      sub={conns ? `${conns.count} connected` : 'live connections'}
+      right={
+        connErr ? (
+          <Pill>unavailable</Pill>
+        ) : conns && conns.connections.length > 0 ? (
+          <Btn sm onClick={() => setRevealIps(v => !v)}>
+            {revealIps ? 'Hide IPs' : 'Show IPs'}
+          </Btn>
+        ) : null
+      }
+    >
+      {!connErr && conns && proxyHint ? (
+        <div className="mb-2 border-l-2 border-separator-strong pl-2 text-[11px] text-muted">
+          {proxyHint}{' '}
+          <a
+            className="underline hover:text-ink"
+            href="https://github.com/perminder-klair/subwave/blob/main/docs/reverse-proxy.md"
+            target="_blank"
+            rel="noreferrer"
+          >
+            reverse-proxy guide
+          </a>
+        </div>
+      ) : null}
+      {!connErr && conns && countryHint ? (
+        <div className="mb-2 border-l-2 border-separator-strong pl-2 text-[11px] text-muted">
+          {countryHint}
+        </div>
+      ) : null}
+      {connErr ? (
+        <div className="text-muted italic">can’t reach Icecast admin: {connErr}</div>
+      ) : !conns ? (
+        <SkeletonText lines={2} />
+      ) : conns.connections.length === 0 ? (
+        <div className="text-muted italic">nobody listening right now</div>
+      ) : (
+        /* Capped like the other admin lists so a busy station's connection
+           list scrolls inside the card. */
+        <ScrollArea className="max-h-[360px]">
+          <table className="w-full text-[12px]">
+            <thead>
+              <tr className="text-left text-[9px] tracking-[0.2em] text-muted uppercase">
+                <SortableTh
+                  label="IP"
+                  col="ip"
+                  sort={sort}
+                  onSort={setSort}
+                  className={STICKY_TH + ' pr-3'}
+                />
+                <SortableTh
+                  label="Country"
+                  col="country"
+                  sort={sort}
+                  onSort={setSort}
+                  className={STICKY_TH + ' pr-3'}
+                />
+                <SortableTh
+                  label="Mount"
+                  col="mount"
+                  sort={sort}
+                  onSort={setSort}
+                  className={STICKY_TH + ' hidden pr-3 sm:table-cell'}
+                />
+                <SortableTh
+                  label="Connected"
+                  col="connectedSeconds"
+                  sort={sort}
+                  onSort={setSort}
+                  className={STICKY_TH + ' pr-3'}
+                />
+                <SortableTh
+                  label="Client"
+                  col="client"
+                  sort={sort}
+                  onSort={setSort}
+                  className={STICKY_TH}
+                />
+              </tr>
+            </thead>
+            <tbody>
+              {sortConnections(conns.connections, sort).map((c, i) => (
+                <tr
+                  key={`${c.ip}:${c.mount}:${i}`}
+                  // The sticky header already draws a solid rule.
+                  className="border-t border-dashed border-separator-strong first:border-t-0"
+                >
+                  <td className="py-1.5 pr-3 font-mono whitespace-nowrap" title={c.ip}>
+                    {revealIps ? c.ip || '—' : maskIp(c.ip)}
+                  </td>
+                  <td className="py-1.5 pr-3 whitespace-nowrap" title={countryTitle(c)}>
+                    {c.country ? (
+                      <>
+                        <span aria-hidden="true">{countryFlag(c.country)}</span>{' '}
+                        <span className="font-mono">{c.country}</span>
+                      </>
+                    ) : (
+                      <span className="text-muted">—</span>
+                    )}
+                  </td>
+                  <td className="hidden py-1.5 pr-3 whitespace-nowrap text-muted sm:table-cell">
+                    {c.mount}
+                  </td>
+                  <td className="py-1.5 pr-3 whitespace-nowrap">
+                    {fmtConnected(c.connectedSeconds)}
+                  </td>
+                  <td className="max-w-[150px] truncate py-1.5 sm:max-w-[360px]" title={c.userAgent}>
+                    {clientLabel(c.userAgent)}
+                    {c.connections && c.connections > 1 ? (
+                      <span
+                        className="ml-1.5 text-[10px] font-bold text-muted"
+                        title={`${c.connections} connections (Safari opens 2 sockets per listener)`}
+                      >
+                        ×{c.connections}
+                      </span>
+                    ) : null}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {sortConnections(conns.connections, sort).map((c, i) => (
-                  <tr
-                    key={`${c.ip}:${c.mount}:${i}`}
-                    // The sticky header already draws a solid rule.
-                    className="border-t border-dashed border-separator-strong first:border-t-0"
-                  >
-                    <td className="py-1.5 pr-3 font-mono whitespace-nowrap" title={c.ip}>
-                      {revealIps ? c.ip || '—' : maskIp(c.ip)}
-                    </td>
-                    <td className="py-1.5 pr-3 whitespace-nowrap" title={countryTitle(c)}>
-                      {c.country ? (
-                        <>
-                          <span aria-hidden="true">{countryFlag(c.country)}</span>{' '}
-                          <span className="font-mono">{c.country}</span>
-                        </>
-                      ) : (
-                        <span className="text-muted">—</span>
-                      )}
-                    </td>
-                    <td className="hidden py-1.5 pr-3 whitespace-nowrap text-muted sm:table-cell">
-                      {c.mount}
-                    </td>
-                    <td className="py-1.5 pr-3 whitespace-nowrap">
-                      {fmtConnected(c.connectedSeconds)}
-                    </td>
-                    <td className="max-w-[150px] truncate py-1.5 sm:max-w-[360px]" title={c.userAgent}>
-                      {clientLabel(c.userAgent)}
-                      {c.connections && c.connections > 1 ? (
-                        <span
-                          className="ml-1.5 text-[10px] font-bold text-muted"
-                          title={`${c.connections} connections (Safari opens 2 sockets per listener)`}
-                        >
-                          ×{c.connections}
-                        </span>
-                      ) : null}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <ScrollBar orientation="horizontal" />
-          </ScrollArea>
-        )}
-      </Card>
+              ))}
+            </tbody>
+          </table>
+          <ScrollBar orientation="horizontal" />
+        </ScrollArea>
+      )}
+    </Card>
+  );
 
-      <RequestsCard requests={requests} err={reqErr} tz={tz} locale={locale} />
+  const requestsPanel = (
+    <RequestsCard requests={requests} err={reqErr} tz={tz} locale={locale} />
+  );
 
+  return (
+    <>
+      {err && <ErrorState error={err} />}
+      {studio ? (
+        <LiveStudio
+          status={status} stats={statsQuery.isError ? null : stats} stale={!!err}
+          djName={djName} showName={showName} fileFormat={fileFormat}
+          onSkip={openSkip} busy={!!busy} protectedAlbums={protectedAlbums}
+          aiHost={config.data?.values?.llm?.ollamaUrl}
+          panels={{
+            queue: queuePanel, log: logPanel, requests: requestsPanel, audience: audiencePanel,
+            voice: voicePanel, takeover: takeoverPanel, direction: directionPanel,
+            controls: <>{segmentsPanel}{broadcastPanel}</>, health: headerPanel,
+          }}
+        />
+      ) : (
+        <div className="grid gap-4">
+          {headerPanel}
+          <div className="stack-mobile grid grid-cols-[1.4fr_1fr] gap-4">
+            <div className="grid grid-rows-[auto_1fr] gap-4">
+              {queuePanel}
+              {logPanel}
+            </div>
+            <div className="grid gap-4">
+              {voicePanel}
+              {segmentsPanel}
+              {takeoverPanel}
+              {directionPanel}
+              {broadcastPanel}
+            </div>
+          </div>
+          {audiencePanel}
+          {requestsPanel}
+        </div>
+      )}
       {!status && !err && <div className="text-muted italic">connecting…</div>}
+
+      <V3AlertDialog
+        open={review !== null}
+        onOpenChange={open => { if (!open) setReview(null); }}
+        title="Send to air now?"
+        description={sayMode === 'raw'
+          ? 'The DJ will speak these exact words.'
+          : 'The DJ will rewrite this instruction in character. The final wording will differ.'}
+        details={
+          <div className="admin-review">
+            <p>{review}</p>
+            <strong>{sayKind === 'link' ? 'Over music' : 'Solo'} · Manual speech can interrupt a recorded intro.</strong>
+            {isProtected(np?.album, protectedAlbums) && <div>Current track has a recorded intro.</div>}
+            {isProtected(upcoming[0]?.album, protectedAlbums) && <div>Next track has a recorded intro.</div>}
+          </div>
+        }
+        cancelLabel="Edit" confirmLabel="Send to air" danger
+        onConfirm={() => { if (review && !busy) void sendVoice(review); }}
+      />
 
       <V3AlertDialog
         open={confirmSkip}
@@ -1010,6 +1085,6 @@ export default function DashPanel() {
         danger
         onConfirm={() => void (skipChoice === 'skip' ? doSkip() : doNeverPlay(skipChoice, true))}
       />
-    </div>
+    </>
   );
 }
