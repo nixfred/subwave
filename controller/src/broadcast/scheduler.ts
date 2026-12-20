@@ -28,7 +28,7 @@ import { allowsMoodPlaylistDiscovery } from '../music/discovery-policy.js';
 import { getFullContext } from '../context.js';
 import { queue } from './queue.js';
 import { createPoolBuilder } from './auto-pool.js';
-import { applyTrackFloor, capCueOutSec, trackLengthSeconds } from '../music/track-floor.js';
+import { applyTrackFloor, capCueOutSec, trackLengthSeconds, type LengthTrack } from '../music/track-floor.js';
 import { purgeSummary, runScheduledOrphanPurge } from '../music/orphan-purge.js';
 import { allTrackIdsOrdered } from '../music/library-db.js';
 import { airableAnchorTracks, coastFloor, COAST_MIN_SEC, rotationCoast, rotationOrder, showNoRepeatGuard } from '../music/show-recency.js';
@@ -340,6 +340,8 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
     selectionMaxSec,
   });
   const pool = builder.pool;
+  // Reuse the random draw for the short-coast floor without another network round trip.
+  const reserve: typeof pool = [];
   const fromSource = builder.fromSource;
   const take: typeof builder.take = (label, items, cap, opts) =>
     builder.take(label, clean.pass(applyKnownTrackCeiling(items, selectionMaxSec)), cap, opts);
@@ -521,6 +523,7 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
       } else {
         random = await subsonic.getRandomSongs({ size: TARGET_POOL });
       }
+      reserve.push(...random);
       take('random', shuffle(random), TARGET_POOL);
     } catch (err) {
       queue.log('error', `Random fetch failed: ${err.message}`);
@@ -529,7 +532,9 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
     // loop a short in-genre playlist.
     if (narrow && !strict && pool.length < TARGET_POOL) {
       try {
-        take('random', shuffle(await subsonic.getRandomSongs({ size: TARGET_POOL })), TARGET_POOL);
+        const wide = await subsonic.getRandomSongs({ size: TARGET_POOL });
+        reserve.push(...wide);
+        take('random', shuffle(wide), TARGET_POOL);
       } catch {}
     }
   }
@@ -610,16 +615,8 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   // genre/era per source, so mood/energy have to be re-applied here the way
   // music/picker.ts does — per-dimension never-starve, so one zero-coverage
   // dimension can't throw away the rest.
-  if (strict) {
-    const filtered = applyStrictLocks(pool, {
-      genres: genreNames,   // resolved library tags ([] → no genre step)
-      eras,
-      moods: showMoods,
-      energies: showEnergies,
-      vocals: showVocals,
-    }, { starve: false });
-    replacePool(filtered);
-  }
+  const locks = { genres: genreNames, eras, moods: showMoods, energies: showEnergies, vocals: showVocals };
+  if (strict) replacePool(applyStrictLocks(pool, locks, { starve: false }));
 
   // Minimum track length, never-starve: this coast is the last dead-air guard,
   // so a floor that would empty the pool is skipped. 0/null leaves it untouched.
@@ -630,6 +627,34 @@ async function refreshAutoPlaylistInner(canPublish: () => boolean): Promise<Refr
   if (excludedIds) {
     const allowed = pool.filter((t: any) => t?.id && !excludedIds.has(t.id));
     if (allowed.length) replacePool(allowed);
+  }
+
+  // One fresh song can otherwise loop for the entire refresh interval. Keep
+  // the accepted picks, then borrow the least recent tracks from the existing
+  // draw. No relaxation of show locks or artist caps for a top-up. Count only
+  // accepted tracks, and only the seconds the playback cap will let them air.
+  if (!strictPlaylist && !episodeSource && pool.length && pool.length < TARGET_POOL
+    && !fromSource.rested && !fromSource['explicit-last-resort'] && reserve.length) {
+    const seconds = (t: LengthTrack) => Math.min(trackLengthSeconds(t) ?? 0, maxDurationSec || Infinity);
+    let total = pool.reduce((sum, t) => sum + seconds(t), 0);
+    if (total < COAST_MIN_SEC) {
+      const eligible = airableAnchorTracks(reserve, {
+        show, excludedIds, resolvedGenres: genreNames, minTrackSec: minDurationSec, maxTrackSec: selectionMaxSec,
+      });
+      const candidates = strict ? applyStrictLocks(eligible, locks, { starve: true }) : eligible;
+      const aired = queue.rotationAirTimes();
+      const before = pool.length;
+      for (const track of rotationOrder(shuffle(candidates), aired)) {
+        if (total >= COAST_MIN_SEC || pool.length >= TARGET_POOL) break;
+        if (aired(track) === Infinity) continue;
+        const size = pool.length;
+        take('rested', [track], 1, { ignoreRecency: true });
+        if (pool.length > size) total += seconds(track);
+      }
+      if (pool.length > before) {
+        queue.log('scheduler', `Auto-playlist: kept ${before} picks and added ${pool.length - before} longest-rested tracks for ${Math.floor(total / 60)} minutes of fallback music`);
+      }
+    }
   }
 
   // Never-collapse floor (#1919), every strict playlist: the recency-filtered

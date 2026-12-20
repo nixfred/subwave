@@ -5,7 +5,7 @@
 // fills the coast with the longest-rested tracks instead, by when each last
 // went to air: the longest-waiting half, never the track on air, topped up to
 // an hour of audio (the rotation coast's rule, music/show-recency.ts). It says
-// so in the booth log, and with any fresh track available it never runs.
+// so in the booth log. A partial hour keeps the fresh tracks and fills the gap.
 // Run: `npm test -- rested-coast`.
 
 import assert from 'node:assert/strict';
@@ -95,13 +95,34 @@ test('a library too small for an hour tops up from the next longest-rested, stil
   assert.deepEqual(sorted(coastIds()), ['t1', 't2', 't4', 't5', 't6']);
 });
 
-test('with a fresh track available the fallback does not run', async () => {
+test('a single fresh track is kept and topped up to one hour without the track on air', async () => {
+  LIBRARY = libraryOf(24);
+  markAired(LIBRARY.slice(0, 23).map(t => t.id));
+  onAir('t23');
+  await refreshAutoPlaylist();
+  assert.deepEqual(sorted(coastIds()), [...LIBRARY.slice(11, 22).map(t => t.id), 't24']);
+  assert.ok(boothLines().some(l => /kept 1 picks and added 11 longest-rested tracks for 60 minutes/.test(l)));
+});
+
+test('a partial hour never counts duplicate rips or repeats the on-air song', async () => {
   LIBRARY = libraryOf(6);
+  LIBRARY[4] = { ...song(6), id: 't5' };
+  markAired(LIBRARY.slice(0, 4).map(t => t.id));
+  onAir('t4');
+  await refreshAutoPlaylist();
+  const ids = sorted(coastIds());
+  assert.deepEqual(ids.slice(0, 3), ['t1', 't2', 't3']);
+  assert.equal(ids.length, 4);
+  assert.ok(['t5', 't6'].includes(ids[3]));
+});
+
+test('with an hour of fresh tracks available the fallback does not run', async () => {
+  LIBRARY = libraryOf(16);
   onAir(null);
-  markAired(LIBRARY.slice(0, 4).map(t => t.id)); // t5, t6 never aired
+  markAired(LIBRARY.slice(0, 4).map(t => t.id));
   const before = boothLines().filter(l => /longest-rested/.test(l)).length;
   await refreshAutoPlaylist();
   const ids = coastIds();
-  assert.ok(ids.includes('t5') || ids.includes('t6'));
+  assert.deepEqual(sorted(ids), LIBRARY.slice(4).map(t => t.id));
   assert.equal(boothLines().filter(l => /longest-rested/.test(l)).length, before);
 });
